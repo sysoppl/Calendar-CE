@@ -51,6 +51,7 @@ import { Onboarding } from '@/components/onboarding/Onboarding';
 import { safeToReload, startAppUpdate, useAppUpdate } from '@/lib/appUpdate';
 import { AppUpdateLock } from '@/components/update/AppUpdateLock';
 import { readReloadProbe, watchReloadProbe, whenWorkDone } from '@/components/update/reloadProbe';
+import { unfinishedWork } from '@/store/unfinishedWork';
 
 /** Tab title: the month being shown, then the app's name ("October 2026 | Calendar"). */
 function useTabTitle() {
@@ -151,7 +152,7 @@ function Root() {
 
   // Every copy runs the newest version: a newer one locks the whole app until it is updated (AppUpdateLock),
   // once nothing open would be lost (or after the grace time).
-  useEffect(() => startAppUpdate({ safeToReload: () => safeToReload(readReloadProbe()), watchSafety: watchReloadProbe, workDone: whenWorkDone }), []);
+  useEffect(() => startAppUpdate({ safeToReload: () => safeToReload(readReloadProbe()), watchSafety: watchReloadProbe, workDone: whenWorkDone, unfinished: unfinishedWork }), []);
 
   let screen: Screen;
   if (failed) screen = 'failed';

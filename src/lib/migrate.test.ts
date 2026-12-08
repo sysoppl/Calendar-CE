@@ -42,6 +42,7 @@ async function boot(options: FakeBackendOptions = { bulk: true, storesView: true
   const { useSettings } = await import('@/store/settings');
   const backends = await import('@/lib/backend');
   const migrate = await import('./migrate');
+  const { unfinishedWork } = await import('@/store/unfinishedWork');
   const { FakeBackend } = await import('@/lib/backend/fake');
   const fake = new FakeBackend(options);
   // Every CalDAV account talks to the fake: nothing here reaches the network.
@@ -54,7 +55,7 @@ async function boot(options: FakeBackendOptions = { bulk: true, storesView: true
     Object.values(state().objects[calendarId] ?? {})
       .map((o) => /^SUMMARY:(.*)$/m.exec(o.data)?.[1].trim())
       .sort();
-  return { ...migrate, ...backends, useData, useSettings, fake, state, calendars, titles };
+  return { ...migrate, ...backends, useData, useSettings, fake, state, calendars, titles, unfinishedWork };
 }
 
 type App = Awaited<ReturnType<typeof boot>>;
@@ -205,6 +206,21 @@ describe('from this device to a server', () => {
     await app.runMigration(app.planMigration(LOCAL, SERVER), { deleteSource: true });
     expect(app.useSettings.getState().defaultCalendarId).toBe(holidays.id);
     expect(app.useSettings.getState().defaultTaskListId).toBeUndefined();
+  });
+
+  it('counts as unfinished work while it runs, which the update check waits for, until it ends or stops', async () => {
+    const app = await boot();
+    await localData(app);
+    expect(app.unfinishedWork()).toBe(false);
+    const seen: boolean[] = [];
+    await app.runMigration(app.planMigration(LOCAL, SERVER), { onProgress: () => seen.push(app.unfinishedWork()) });
+    expect(seen.length).toBeGreaterThan(2);
+    expect(seen.every(Boolean)).toBe(true);
+    expect(app.unfinishedWork()).toBe(false);
+    const stop = new AbortController();
+    stop.abort();
+    await expect(app.runMigration(app.planMigration(LOCAL, SERVER), { signal: stop.signal })).rejects.toBeDefined();
+    expect(app.unfinishedWork()).toBe(false);
   });
 
   it('removes the source afterwards when asked, and that sticks', async () => {

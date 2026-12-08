@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useData } from '@/store/data';
 import { beginWrite, usePendingWrites } from '@/store/pendingWrites';
+import { asUnfinished, beginUnfinished } from '@/store/unfinishedWork';
+import { safeToReload } from '@/lib/appUpdate/reload';
 import { readReloadProbe, watchReloadProbe, whenWorkDone } from './reloadProbe';
 
 beforeEach(() => {
@@ -21,6 +23,28 @@ describe('work under way, for the update check', () => {
     expect(readReloadProbe().working).toBe(true);
     end();
     expect(readReloadProbe().working).toBe(false);
+  });
+
+  it('counts data being moved between accounts as unfinished, and tells the watch', async () => {
+    const changed = vi.fn();
+    const stop = watchReloadProbe(changed);
+    expect(readReloadProbe().unfinished).toBe(false);
+    const first = beginUnfinished('migration');
+    expect(readReloadProbe()).toMatchObject({ unfinished: true, working: false });
+    expect(safeToReload(readReloadProbe())).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(1);
+    let during = false;
+    await asUnfinished('migration', async () => {
+      first();
+      first();
+      during = readReloadProbe().unfinished;
+    });
+    expect(during).toBe(true);
+    expect(readReloadProbe().unfinished).toBe(false);
+    await expect(asUnfinished('migration', async () => Promise.reject(new Error('stopped')))).rejects.toThrow('stopped');
+    expect(readReloadProbe().unfinished).toBe(false);
+    expect(changed.mock.calls.length).toBeGreaterThanOrEqual(4);
+    stop();
   });
 
   it('tells the watch when a write starts and when it ends', () => {

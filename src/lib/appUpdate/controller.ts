@@ -27,6 +27,10 @@
 // lock again, without that offer, when the time is up.
 // Right before it loads the page (by itself or from the button) it waits for
 // writes under way to land (`workDone`), at most `workWaitMs`.
+// Work the person started that a reload would cut off for good (`unfinished`:
+// data being moved between accounts) is never covered, grace time or not:
+// while it runs there is only the notice (a lock already up gives way to
+// it), the button loads nothing, and the update follows once it is over.
 // Reminders the Android app has scheduled keep firing; only the screen is locked.
 
 import { create } from 'zustand';
@@ -102,6 +106,12 @@ export interface AppUpdateEnvironment {
   workDone?: (timeoutMs: number) => Promise<void>;
   /** The longest `workDone` is waited for (ms). */
   workWaitMs?: number;
+  /**
+   * Whether work runs that the person started and a reload would cut off for good: moving data between accounts
+   * (src/store/unfinishedWork.ts). While it does, the app is not locked, whatever the grace time, and nothing is
+   * loaded. `watchSafety` also tells when it changes.
+   */
+  unfinished?: () => boolean;
   /** How long a newer version waits for a safe moment before it locks anyway (ms). */
   graceMs?: number;
   /** How long the way back from a lock over something open lasts before the lock comes again (ms). */
@@ -207,6 +217,11 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
     if (stopped || known === null || state().busy) return;
     const safe = env.safeToReload();
     const latest = known;
+    if (env.unfinished?.()) {
+      // Moving data: never covered, never cut off. A lock already up gives way to the notice.
+      if (state().locked) set({ locked: false, canGoBack: false });
+      return wait(latest);
+    }
     if (!state().locked && !safe && (!graceOver || goingBack)) return wait(latest);
     // Safe again (saved, closed): the way back has done its work.
     endGoingBack();
@@ -269,6 +284,8 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
   async function update(): Promise<void> {
     const now = state();
     if (stopped || !now.locked || now.busy) return;
+    // Nor does the button cut off what the person started: the notice until it is over, then the update.
+    if (env.unfinished?.()) return settle();
     // The Android app's lock is a download link; nothing to run here.
     if (channel !== 'web' || !now.latest) return;
     unwatchSafety();

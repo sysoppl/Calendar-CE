@@ -24,11 +24,17 @@ export interface ReloadProbe {
   filled: boolean;
   /** Work runs that a reload would cut off without a word (a sync writing to a CalDAV server). */
   working: boolean;
+  /**
+   * Work the person started that a reload would cut off for good and that is not waited out in seconds: data
+   * being moved between accounts (src/store/unfinishedWork.ts). The lock never comes over it
+   * (./controller.ts `unfinished`).
+   */
+  unfinished: boolean;
 }
 
 /** Whether nothing the user may be in the middle of, nor any work under way, would be lost by locking and loading the page again. */
 export function safeToReload(probe: ReloadProbe): boolean {
-  return !probe.modalOpen && !probe.overlayOpen && !probe.typing && !probe.filled && !probe.working;
+  return !probe.modalOpen && !probe.overlayOpen && !probe.typing && !probe.filled && !probe.working && !probe.unfinished;
 }
 
 /** Where this tab notes the version it loaded the page again for. */

@@ -21,6 +21,8 @@ interface Rig {
   fetchAnswer: ReturnType<typeof vi.fn>;
   reload: ReturnType<typeof vi.fn>;
   safe: { current: boolean };
+  /** Work the person started (moving data), as `unfinished` reads it. */
+  unfinished: { current: boolean };
   online: { current: boolean };
   session: ReturnType<typeof memorySession>;
   wake: () => void;
@@ -44,6 +46,7 @@ const ANDROID_VERSION_URL = 'https://calendar.example.com/version.json';
 function start(channel: UpdateChannel, options: { current?: string; answer?: VersionAnswer | null; session?: ReturnType<typeof memorySession> | null } = {}): Rig {
   const answer = { current: options.answer === undefined ? { version: '1.16.0' } : options.answer };
   const safe = { current: true };
+  const unfinished = { current: false };
   const online = { current: true };
   const session = options.session === null ? null : (options.session ?? memorySession());
   let wake = () => {};
@@ -68,6 +71,7 @@ function start(channel: UpdateChannel, options: { current?: string; answer?: Ver
     versionUrl: channel === 'android' ? ANDROID_VERSION_URL : '/version.json',
     fetchAnswer,
     safeToReload: () => safe.current,
+    unfinished: () => unfinished.current,
     session: session as unknown as Storage | null,
     reload,
     shell: {
@@ -91,6 +95,7 @@ function start(channel: UpdateChannel, options: { current?: string; answer?: Ver
     fetchAnswer,
     reload,
     safe,
+    unfinished,
     online,
     session: session!,
     wake: () => wake(),
@@ -329,6 +334,51 @@ describe('the browser', () => {
     expect(r.reload).not.toHaveBeenCalled();
   });
 
+  it('never covers data being moved between accounts, however long it runs, and loads once it is over', async () => {
+    const r = start('web', { answer: { version: '1.16.1' } });
+    r.safe.current = false;
+    r.unfinished.current = true;
+    await settle();
+    await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.graceMs * 3);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true });
+    await r.controller.check();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true });
+    expect(r.reload).not.toHaveBeenCalled();
+    // Done (the dialog still shows its result): the grace time is long over, so the lock, which offers the way back.
+    r.unfinished.current = false;
+    r.changed();
+    await settle();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, canGoBack: true });
+    expect(r.reload).not.toHaveBeenCalled();
+    r.safe.current = true;
+    r.changed();
+    await settle();
+    expect(r.reload).toHaveBeenCalledOnce();
+  });
+
+  it('gives way to a move started on the way back, and its button loads nothing while it runs', async () => {
+    const r = start('web', { answer: { version: '1.16.1' } });
+    r.safe.current = false;
+    await settle();
+    await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.graceMs);
+    r.controller.goBack();
+    // "Move my data" started within the way back: its end brings no lock over it.
+    r.unfinished.current = true;
+    r.changed();
+    await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.backMs * 2);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true });
+    // A lock that is up when the work starts (no word of it reached the watch) gives way at the button.
+    useAppUpdate.setState({ locked: true, waiting: false });
+    await r.controller.update();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true, busy: false });
+    expect(r.reload).not.toHaveBeenCalled();
+    r.unfinished.current = false;
+    r.safe.current = true;
+    r.changed();
+    await settle();
+    expect(r.reload).toHaveBeenCalledOnce();
+  });
+
   it('offers no way back from a lock over nothing open', async () => {
     const r = start('web', { answer: { version: '1.16.1' }, session: memorySession({ [RELOAD_MARK_KEY]: '1.16.1' }) });
     await settle();
@@ -479,6 +529,21 @@ describe('the Android app built with a server', () => {
     await settle();
     expect(useAppUpdate.getState()).toMatchObject({ locked: true, waiting: false });
     expect(r.watching()).toBe(false);
+    expect(r.reload).not.toHaveBeenCalled();
+  });
+
+  it('never locks over data being moved between accounts, and locks once it is over', async () => {
+    const r = start('android', { answer: { version: '1.16.1' } });
+    r.safe.current = false;
+    r.unfinished.current = true;
+    await settle();
+    await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.graceMs * 2);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true });
+    r.unfinished.current = false;
+    r.safe.current = true;
+    r.changed();
+    await settle();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, waiting: false });
     expect(r.reload).not.toHaveBeenCalled();
   });
 

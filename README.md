@@ -398,7 +398,9 @@ unsaved input (a dialog, editor, Settings or search, text typed into a field), a
 server or into the device's storage) or a CalDAV sync runs, a small notice says that the app updates once that is
 saved or closed, and the full page comes the moment it is (after 10 minutes of waiting it comes anyway, over what is
 open, which stays as it was, and offers once **Go back and save first**: 5 more minutes to save or close it, then the
-update follows, or the full page comes back). The page then loads the new version by itself, once per version and tab
+update follows, or the full page comes back). Data being moved between accounts (**Move my data…**) is never
+covered, however long it takes: the notice stays while it runs, and the update follows once it is done. The page
+then loads the new version by itself, once per version and tab
 and only with nothing open; otherwise, or when that load still brought the old version, **Load the new version** waits
 for a change on its way to land (at most 30 seconds), asks the server once more and, if it still has the newer
 version, clears the app's cached shell and loads it from the server. Offline, or with the server out of reach, the
@@ -588,7 +590,8 @@ your server sees the device's address and the WebView's user agent. The server a
 needs nothing more. When the server's version is newer than the app's, a full page locks the app with
 **Download the update**, which opens `VITE_ANDROID_URL?v=X.Y.Z` (the server's version) in the browser; reminders it
 has scheduled keep firing. As in
-the browser, it waits with a small notice while something is open or being typed, for at most 10 minutes. Without
+the browser, it waits with a small notice while something is open or being typed, for at most 10 minutes, and for
+as long as **Move my data…** runs. Without
 a download address the app does not lock, as it would have nothing to offer.
 
 Put the new APK at `VITE_ANDROID_URL` **before** you update the server: from that moment every copy that asks is

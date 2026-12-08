@@ -12,6 +12,7 @@ import { t } from '@/i18n';
 import { carryCalendarAlarms } from '@/lib/calendarAlarms';
 import { isGeneratedCalendar, isUnreadable, onAccountRemoved, staleCalendars, uidOf, useData, type Calendar } from '@/store/data';
 import { useSettings } from '@/store/settings';
+import { asUnfinished } from '@/store/unfinishedWork';
 
 const JOURNAL_KEY = 'calendar.migration';
 
@@ -304,7 +305,12 @@ function adoptable(source: Calendar, targetAccountId: string, taken: Set<string>
  * Which account new calendars go to (`useApp().setStorageMode`) is left to
  * the caller, as is removing a source account that ended up empty.
  */
-export async function runMigration(plan: MigrationPlan, options: MigrationOptions = {}): Promise<MigrationResult> {
+export function runMigration(plan: MigrationPlan, options: MigrationOptions = {}): Promise<MigrationResult> {
+  // A reload would leave it half-done: the update check waits for it (src/store/unfinishedWork.ts).
+  return asUnfinished('migration', () => migrate(plan, options));
+}
+
+async function migrate(plan: MigrationPlan, options: MigrationOptions): Promise<MigrationResult> {
   const { sourceAccountId, targetAccountId } = plan;
   requireAccounts(sourceAccountId, targetAccountId);
   const deleteSource = !!options.deleteSource;

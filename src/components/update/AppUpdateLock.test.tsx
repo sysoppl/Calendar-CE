@@ -224,7 +224,7 @@ describe('Escape under the lock', () => {
 describe('what the page has open', () => {
   it('lets it load again by itself only when nothing is open or typed', () => {
     draw(h('div', null, h('input', { 'aria-label': 'Search', defaultValue: '' }), h('input', { type: 'checkbox', defaultChecked: true })));
-    expect(readReloadProbe()).toEqual({ modalOpen: false, overlayOpen: false, typing: false, filled: false, working: false });
+    expect(readReloadProbe()).toEqual({ modalOpen: false, overlayOpen: false, typing: false, filled: false, working: false, unfinished: false });
     const field = document.querySelector<HTMLInputElement>('input[aria-label="Search"]')!;
     field.focus();
     expect(readReloadProbe().typing).toBe(true);
