@@ -138,11 +138,15 @@ public final class CertificateBlocklist {
      * and otherwise asks the one it wraps. It is an
      * {@link X509ExtendedTrustManager} and hands on the socket or engine, so
      * the platform's check still knows the host (Android's Network Security
-     * Config chooses its rules by host and refuses a check without one).
+     * Config chooses its rules by host, and one with per-host rules refuses a
+     * check without a host; this edition's config has none, a build that adds
+     * them keeps working).
      *
-     * Public, with public methods: Conscrypt looks the socket variant up by
-     * reflection on one of its paths (its file-descriptor sockets), and a
-     * class it cannot access would leave it the variant without a host.
+     * Public, with public methods. Conscrypt 2.10 on Android 7 and later
+     * wraps it in its socket's own trust manager and calls the variant with
+     * the socket directly (TlsDeviceTest checks that on a real system); where
+     * it does not, it looks the variant up by reflection, which fails on a
+     * class it cannot access and would leave it the variant without a host.
      */
     public static final class Guard extends X509ExtendedTrustManager {
         private final X509TrustManager delegate;
