@@ -395,6 +395,19 @@ for (const lib of androidList) {
     if (path && existsSync(path)) lib.licenceText = tidy(readText(path));
     else fail(`licenses/android.json: ${lib.id} is not under Apache-2.0; put its licence text under licenses/ and name the file in its "text" field.`);
   }
+  // A library's NOTICE file (Apache-2.0 section 4(d) asks to pass it on), verbatim under licenses/.
+  if (lib.notice !== undefined) {
+    const path = join(ROOT, 'licenses', lib.notice);
+    if (existsSync(path)) lib.noticeText = tidy(readText(path));
+    else fail(`licenses/android.json: ${lib.id} names a NOTICE file that is not there (licenses/${lib.notice}).`);
+  }
+  // Works of other projects built into the library (native code, for one), each with its licence.
+  for (const work of lib.contains ?? []) {
+    const workProblem = licenceProblem(work.licence);
+    if (!work.title) fail(`licenses/android.json: ${lib.id} contains a work without a "title".`);
+    else if (workProblem) fail(`licenses/android.json: ${lib.id} contains ${work.title}, which has ${workProblem}.`);
+    else if (work.licence !== 'Apache-2.0') fail(`licenses/android.json: ${lib.id} contains ${work.title}, which is not under Apache-2.0; its licence text would have to be printed too.`);
+  }
 }
 
 /**
@@ -566,7 +579,10 @@ const androidSorted = [...androidList].sort((a, b) => cmp(a.id, b.id));
 const idWidth = Math.max(0, ...androidList.map((l) => l.id.length));
 const licenceName = (lib) => ANDROID_LICENCES.get(lib.license) ?? licenceLabel(lib.license);
 for (const lib of androidSorted) {
-  const notes = [lib.licenceText ? `${licenceName(lib)}, text below` : null].filter(Boolean);
+  const notes = [
+    lib.licenceText ? `${licenceName(lib)}, text below` : null,
+    lib.noticeText || lib.contains?.length ? 'notice below' : null,
+  ].filter(Boolean);
   add(`${lib.id.padEnd(idWidth)}  ${lib.name ?? ''}${notes.length ? `  [${notes.join('; ')}]` : ''}`.trimEnd());
 }
 // A licence text shared by several libraries is printed once, after the list of them.
@@ -579,6 +595,15 @@ for (const lib of androidSorted.filter((l) => l.licenceText)) {
 for (const [text, group] of byText) {
   entry(`${group.licence}: ${group.ids.join(', ')}`);
   add('', text);
+}
+// What a library passes on beyond its licence: the works built into it and its NOTICE file, verbatim.
+for (const lib of androidSorted.filter((l) => l.noticeText || l.contains?.length)) {
+  entry(`${lib.id}${lib.name ? ` (${lib.name})` : ''}`);
+  for (const work of lib.contains ?? []) {
+    add('', ...wrap(`Contains ${work.title}.`), `Licence: ${work.licence} (text in part 6)`);
+    if (work.copyright) add(work.copyright);
+  }
+  if (lib.noticeText) add('', 'Its NOTICE:', '', ...lib.noticeText.split('\n').map((line) => (line ? `  ${line}` : '')));
 }
 
 heading('5. Credits');

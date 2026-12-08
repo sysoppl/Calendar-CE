@@ -64,6 +64,8 @@ public final class ReminderNotifier {
     private static final String EXTRA_TASK = "pl.patrykpro.calendar.task";
     /** When the notification whose Done was tapped was put up. */
     static final String EXTRA_POSTED = "pl.patrykpro.calendar.posted";
+    /** The title the notification whose Done was tapped showed (empty: shown in general words). */
+    static final String EXTRA_DONE_TITLE = "title";
 
     private ReminderNotifier() {}
 
@@ -106,11 +108,15 @@ public final class ReminderNotifier {
         return PendingIntent.getBroadcast(context, r.id(), intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
-    /** Done: opens the app with the reminder's key. One per item (the request code); no data, which the app would take for a link. */
+    /**
+     * Done: opens the app with the reminder's key and the title shown. One per item (the request code); no data,
+     * which the app would take for a link. The app may hold the title against the task before it marks it done.
+     */
     private static PendingIntent done(Context context, Reminder r) {
         Intent intent = new Intent(context, MainActivity.class)
             .setAction(ACTION_DONE)
             .putExtra("key", r.key)
+            .putExtra(EXTRA_DONE_TITLE, r.title)
             // Tells one tap from the next: the same intent comes again when the activity is made anew.
             .putExtra(EXTRA_POSTED, System.currentTimeMillis())
             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);

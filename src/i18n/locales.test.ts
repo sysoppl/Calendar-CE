@@ -21,6 +21,13 @@ describe('the extra languages', () => {
         }
       });
 
+      // The rule for every text: never the long dashes.
+      it('words every text without long dashes', async () => {
+        const locale = (await loadLocale(lang))!;
+        const dashed = Object.entries(locale.messages).filter(([, text]) => /[\u2013\u2014]/.test(text));
+        expect(dashed.map(([key]) => key)).toEqual([]);
+      });
+
       it('names every holiday', async () => {
         const locale = (await loadLocale(lang))!;
         expect(Object.keys(locale.holidays).sort()).toEqual(HOLIDAY_NAMES);

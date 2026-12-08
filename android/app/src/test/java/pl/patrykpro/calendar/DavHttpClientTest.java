@@ -16,6 +16,7 @@ import okhttp3.Response;
 import pl.patrykpro.calendar.util.CertificateBlocklistTest;
 import pl.patrykpro.calendar.util.CleartextPassword;
 import pl.patrykpro.calendar.util.RawServer;
+import pl.patrykpro.calendar.util.TlsProviderTest;
 
 public class DavHttpClientTest {
     private static final MediaType XML = MediaType.parse("application/xml; charset=utf-8");
@@ -24,6 +25,12 @@ public class DavHttpClientTest {
     public void bothClientsRefuseTheBlockedCertificates() {
         assertTrue(CertificateBlocklistTest.guarded(DavHttpClient.READS));
         assertTrue(CertificateBlocklistTest.guarded(DavHttpClient.WRITES));
+    }
+
+    @Test
+    public void bothClientsUseTheBundledTlsLibrary() {
+        assertTrue(TlsProviderTest.bundled(DavHttpClient.READS));
+        assertTrue(TlsProviderTest.bundled(DavHttpClient.WRITES));
     }
 
     @Test(timeout = 10000)

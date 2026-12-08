@@ -85,9 +85,11 @@ interface RemindersPlugin {
   /**
    * Done on a task's standing notification: it opened the app, which marks
    * the task done and then clears the notification. Kept until a listener
-   * takes it, so it also reaches a page that is still starting.
+   * takes it, so it also reaches a page that is still starting. `title` is
+   * the title the notification showed (absent from an app before 1.16, and
+   * empty for one shown in general words).
    */
-  addListener(event: 'reminderDone', listener: (data: { key: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'reminderDone', listener: (data: { key: string; title?: string }) => void): Promise<PluginListenerHandle>;
 }
 
 export const NativeReminders = registerPlugin<RemindersPlugin>('Reminders');

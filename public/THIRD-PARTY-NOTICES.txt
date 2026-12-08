@@ -1,5 +1,5 @@
-Calendar CE (Kalendarz CE) 1.15.2: third-party notices
-Generated on 2026-11-12 by scripts/third-party-notices.mjs.
+Calendar CE (Kalendarz CE) 1.16.0: third-party notices
+Generated on 2026-12-07 by scripts/third-party-notices.mjs.
 
 Calendar CE is free software: Copyright (c) 2026 patryk.pro, licensed under
 the GNU Affero General Public License version 3 (see LICENSE). It contains the
@@ -10,7 +10,7 @@ Contents
   1. Packages in the web and Android app (19)
   2. Fonts (12)
   3. Code added by the build tools (3)
-  4. Android libraries (67)
+  4. Android libraries (68)
   5. Credits
   6. Licence texts: Apache License 2.0, SIL Open Font License 1.1
 
@@ -1272,6 +1272,7 @@ com.squareup.okhttp3:okhttp:5.4.0                                okhttp
 com.squareup.okio:okio-jvm:3.17.0                                okio
 com.squareup.okio:okio:3.17.0                                    okio
 org.apache.cordova:framework:14.0.1                              Cordova
+org.conscrypt:conscrypt-android:2.10.0                           Conscrypt: Android  [notice below]
 org.jetbrains.kotlin:kotlin-stdlib:2.2.21                        Kotlin Stdlib
 org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0           kotlinx-coroutines-android
 org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.9.0               kotlinx-coroutines-bom
@@ -1657,6 +1658,47 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
+
+------------------------------------------------------------------------------
+org.conscrypt:conscrypt-android:2.10.0 (Conscrypt: Android)
+
+Contains BoringSSL 0.20261105.0, built into its native library
+(libconscrypt_jni.so), with the fiat-crypto code BoringSSL carries.
+Licence: Apache-2.0 (text in part 6)
+fiat-crypto: Copyright 2015-2020 the fiat-crypto authors (see the AUTHORS file)
+
+Its NOTICE:
+
+  Copyright 2016 The Android Open Source Project
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+       http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  -----------------------------------------------------------------------
+  This product contains a modified portion of `Netty`, a configurable network
+  stack in Java, which can be obtained at:
+
+    * LICENSE:
+      * licenses/LICENSE.netty.txt (Apache License 2.0)
+    * HOMEPAGE:
+      * http://netty.io/
+
+  This product contains a modified portion of `Apache Harmony`, modular Java runtime,
+  which can be obtained at:
+
+    * LICENSE:
+      * licenses/LICENSE.harmony.txt (Apache License 2.0)
+    * HOMEPAGE:
+      * https://harmony.apache.org/
 
 
 ==============================================================================

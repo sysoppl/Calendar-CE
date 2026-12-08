@@ -95,7 +95,8 @@ function QuickCreateForm({ qc }: { qc: QuickCreateState }) {
     };
     const onDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement;
-      if (dialog.current?.contains(target) || target.closest('[role="menu"],[role="dialog"],[role="listbox"]')) return;
+      // The update lock lies over the page: a press on its "Go back and save first" must not close what was typed.
+      if (dialog.current?.contains(target) || target.closest('[role="menu"],[role="dialog"],[role="listbox"],[data-app-update-lock]')) return;
       // Clicking the grid again is handled by the grid itself.
       if (!target.closest('.time-grid-bg,[data-day]')) close();
     };

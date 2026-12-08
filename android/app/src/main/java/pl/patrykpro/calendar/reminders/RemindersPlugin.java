@@ -98,6 +98,8 @@ public class RemindersPlugin extends Plugin {
         if (key == null || !doneHandled.add(key + "|" + intent.getLongExtra(ReminderNotifier.EXTRA_POSTED, 0))) return;
         JSObject data = new JSObject();
         data.put("key", key);
+        String title = intent.getStringExtra(ReminderNotifier.EXTRA_DONE_TITLE);
+        if (title != null) data.put("title", title);
         notifyListeners("reminderDone", data, true);
     }
 

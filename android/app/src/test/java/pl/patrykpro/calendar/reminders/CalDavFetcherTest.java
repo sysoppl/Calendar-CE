@@ -17,12 +17,18 @@ import pl.patrykpro.calendar.util.BoundedBody;
 import pl.patrykpro.calendar.util.CertificateBlocklistTest;
 import pl.patrykpro.calendar.util.CleartextPassword;
 import pl.patrykpro.calendar.util.RawServer;
+import pl.patrykpro.calendar.util.TlsProviderTest;
 
 public class CalDavFetcherTest {
 
     @Test
     public void theClientRefusesTheBlockedCertificates() {
         assertTrue(CertificateBlocklistTest.guarded(CalDavFetcher.CLIENT));
+    }
+
+    @Test
+    public void theClientUsesTheBundledTlsLibrary() {
+        assertTrue(TlsProviderTest.bundled(CalDavFetcher.CLIENT));
     }
 
     @Test(timeout = 5000)
@@ -92,7 +98,7 @@ public class CalDavFetcherTest {
 
     @Test(timeout = 10000)
     public void thePasswordIsNotSentOverHttpToAPublicAddress() {
-        // The hourly refresh would otherwise send it across the internet in clear, again and again.
+        // The background refresh would otherwise send it across the internet in clear, again and again.
         try {
             new CalDavFetcher("anna", "secret").events("http://93.184.215.14:9/cal/", 0, 1000);
             fail("Sent the password");

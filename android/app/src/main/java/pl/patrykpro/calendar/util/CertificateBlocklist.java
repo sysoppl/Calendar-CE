@@ -12,7 +12,6 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
-import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
@@ -46,6 +45,10 @@ import okhttp3.OkHttpClient;
  * otherwise: on Android that is the Network Security Config's (system and
  * user-installed CAs), so nothing else changes, a private CA or a self-signed
  * CalDAV server included.
+ *
+ * The socket factory comes from {@link TlsProvider}: the bundled Conscrypt
+ * with the post-quantum hybrid key exchange when it loads, the platform's TLS
+ * otherwise. Either one checks the server with the {@link Guard} below.
  */
 public final class CertificateBlocklist {
     private CertificateBlocklist() {}
@@ -64,25 +67,31 @@ public final class CertificateBlocklist {
 
     private static volatile Tls tls;
 
-    /** The SSL socket factory and trust manager every client of the app uses. */
+    /** The SSL socket factory, trust manager and retry without ML-KEM every client of the app uses. */
     private static final class Tls {
         final javax.net.ssl.SSLSocketFactory factory;
         final Guard trustManager;
+        /** Null with the platform's TLS, which offers no ML-KEM to retry without. */
+        final ClassicalRetry retry;
 
-        Tls(javax.net.ssl.SSLSocketFactory factory, Guard trustManager) {
+        Tls(javax.net.ssl.SSLSocketFactory factory, Guard trustManager, ClassicalRetry retry) {
             this.factory = factory;
             this.trustManager = trustManager;
+            this.retry = retry;
         }
     }
 
     /**
      * {@code builder} with the platform's trust manager wrapped in a
-     * {@link Guard}. One SSL context serves every client, as OkHttp's own
-     * default would.
+     * {@link Guard}, over the TLS library {@link TlsProvider} chose, with its
+     * retry without ML-KEM ({@link ClassicalRetry}). One SSL context serves
+     * every client, as OkHttp's own default would.
      */
     public static OkHttpClient.Builder guard(OkHttpClient.Builder builder) {
         Tls current = tls();
-        return builder.sslSocketFactory(current.factory, current.trustManager);
+        builder.sslSocketFactory(current.factory, current.trustManager);
+        if (current.retry != null) builder.addInterceptor(current.retry).eventListenerFactory(current.retry);
+        return builder;
     }
 
     private static Tls tls() {
@@ -92,9 +101,8 @@ public final class CertificateBlocklist {
             if (tls != null) return tls;
             try {
                 Guard guard = new Guard(platformTrustManager(), BLOCKED_SPKI_SHA256);
-                SSLContext context = SSLContext.getInstance("TLS");
-                context.init(null, new TrustManager[] { guard }, null);
-                tls = new Tls(context.getSocketFactory(), guard);
+                TlsProvider.Choice choice = TlsProvider.choice(guard);
+                tls = new Tls(choice.factory, guard, choice.retry);
                 return tls;
             } catch (GeneralSecurityException e) {
                 // Every Android and every JVM has a default TLS context and trust manager.
@@ -130,9 +138,17 @@ public final class CertificateBlocklist {
      * and otherwise asks the one it wraps. It is an
      * {@link X509ExtendedTrustManager} and hands on the socket or engine, so
      * the platform's check still knows the host (Android's Network Security
-     * Config chooses its rules by host and refuses a check without one).
+     * Config chooses its rules by host, and one with per-host rules refuses a
+     * check without a host; this edition's config has none, a build that adds
+     * them keeps working).
+     *
+     * Public, with public methods. Conscrypt 2.10 on Android 7 and later
+     * wraps it in its socket's own trust manager and calls the variant with
+     * the socket directly (TlsDeviceTest checks that on a real system); where
+     * it does not, it looks the variant up by reflection, which fails on a
+     * class it cannot access and would leave it the variant without a host.
      */
-    static final class Guard extends X509ExtendedTrustManager {
+    public static final class Guard extends X509ExtendedTrustManager {
         private final X509TrustManager delegate;
         private final Set<String> blocked;
 

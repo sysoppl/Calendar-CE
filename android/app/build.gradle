@@ -74,14 +74,28 @@ dependencies {
     // WebDAV-capable HTTP client for the DavHttp plugin.
     // 5.5+ needs compileSdk 37, which Capacitor 8's Android Gradle plugin does not support yet.
     implementation "com.squareup.okhttp3:okhttp:5.4.0"
+    // TLS of those clients (util/TlsProvider): Conscrypt, with BoringSSL inside, offers the post-quantum
+    // hybrid key exchange X25519MLKEM768 on every Android version the app runs on. Only the app's own
+    // OkHttp clients use it; it is not installed as a security provider (licences: licenses/android.json).
+    implementation "org.conscrypt:conscrypt-android:2.10.0"
     // Background refresh of reminders.
     implementation "androidx.work:work-runtime:2.12.0"
     testImplementation "junit:junit:$junitVersion"
     // org.json is part of Android; plain JVM unit tests only get stubs of it, so they bring the real one.
     testImplementation "org.json:json:20250517"
+    // The Android build of Conscrypt cannot load on a JVM; its OpenJDK build (same Java API, same
+    // BoringSSL) takes its place in the unit tests (the exclusion below), which make real handshakes.
+    testImplementation "org.conscrypt:conscrypt-openjdk-uber:2.10.0"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
+}
+
+// The unit tests get Conscrypt's OpenJDK build instead of the Android one (see the dependencies).
+configurations.configureEach {
+    if (name.endsWith('UnitTestCompileClasspath') || name.endsWith('UnitTestRuntimeClasspath')) {
+        exclude group: 'org.conscrypt', module: 'conscrypt-android'
+    }
 }
 
 apply from: 'capacitor.build.gradle'

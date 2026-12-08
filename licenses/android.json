@@ -2,7 +2,8 @@
   "$comment": [
     "Maven libraries packaged into the Android app: the resolved runtime classpath of :app, so transitive libraries are included.",
     "Refresh after changing android/app/build.gradle, android/variables.gradle or a Capacitor version: cd android && ./gradlew -q :app:dependencies --configuration releaseRuntimeClasspath, then update this list (group:artifact:version as resolved, after \"->\").",
-    "Licences come from each artefact's POM (ListenableFuture 1.0 inherits Apache-2.0 from its parent POM; javax.inject 1 is Apache-2.0). A library under another licence needs its licence text in a file under licenses/, named in a \"text\" field. scripts/third-party-notices.mjs checks the direct dependencies in the Gradle files against this list whenever android/ is present."
+    "Licences come from each artefact's POM (ListenableFuture 1.0 inherits Apache-2.0 from its parent POM; javax.inject 1 is Apache-2.0). A library under another licence needs its licence text in a file under licenses/, named in a \"text\" field. scripts/third-party-notices.mjs checks the direct dependencies in the Gradle files against this list whenever android/ is present.",
+    "A library may name its NOTICE file (\"notice\", verbatim under licenses/, as published at its release tag) and the works of other projects built into it (\"contains\": title, licence, copyright line); the notices print both after the list. Conscrypt 2.10.0 (LICENSE and NOTICE at its tag 2.10.0) carries BoringSSL 0.20261105.0, Apache-2.0 (its LICENSE; the Go-licensed test code it mentions is not compiled in), which carries fiat-crypto, Apache-2.0 (third_party/fiat/LICENSE)."
   ],
   "libraries": [
     {
@@ -364,6 +365,20 @@
       "name": "Cordova",
       "license": "Apache-2.0",
       "url": "https://cordova.apache.org"
+    },
+    {
+      "id": "org.conscrypt:conscrypt-android:2.10.0",
+      "name": "Conscrypt: Android",
+      "license": "Apache-2.0",
+      "url": "https://conscrypt.org/",
+      "notice": "Conscrypt-NOTICE.txt",
+      "contains": [
+        {
+          "title": "BoringSSL 0.20261105.0, built into its native library (libconscrypt_jni.so), with the fiat-crypto code BoringSSL carries",
+          "licence": "Apache-2.0",
+          "copyright": "fiat-crypto: Copyright 2015-2020 the fiat-crypto authors (see the AUTHORS file)"
+        }
+      ]
     },
     {
       "id": "org.jetbrains.kotlin:kotlin-stdlib:2.2.21",

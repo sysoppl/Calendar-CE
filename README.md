@@ -66,6 +66,7 @@
 - [Connecting to CalDAV servers](#connecting-to-caldav-servers)
 - [Android app](#android-app)
 - [Development](#development)
+- [Release notes](#release-notes)
 - [Sponsor](#sponsor)
 - [Contributing](#contributing)
 - [Security](#security)
@@ -135,13 +136,19 @@
 
 **Android**
 - Native CalDAV client (no proxy, no CORS issues)
-- Reminders fire even when the app is closed: exact alarms, rescheduled after a reboot, and CalDAV calendars refreshed hourly in the background
+- Post-quantum key exchange (X25519MLKEM768) on the app's own connections (CalDAV, the background refresh of
+  reminders) on every Android version, through a bundled Conscrypt; servers without it still connect (see
+  [Android app](#android-app))
+- Reminders fire even when the app is closed: exact alarms, rescheduled after a reboot, and CalDAV calendars refreshed every 15 minutes in the background
 - Persistent notifications stay pinned: a swipe brings one back at once, without a sound, and so do a restart and an
   app update. **Dismiss** and **Snooze 10 min** end it, and a task's **Done** opens the app and marks the task done
 - The round **+** button adds an event, or, as *Settings → General → Round + button* chooses, a task or a small menu of
   the two
 - **Home screen widgets**: Agenda, Today, Month and Tasks, each with its own calendars, look (the system's, light or
   dark) and background. A tap opens the day, the event or the task, adds a new one, or marks a task done
+- Optionally kept on the version of **your own server**: built with its address, the app locks itself until the new
+  APK you put up is installed ([Android app](#android-app)). Built without it (the default), it never contacts anyone
+  about updates
 - No ads, no trackers, no analytics and no consent pop-ups
 
 <details>
@@ -167,7 +174,8 @@
 
 Both are the same calendar app, Calendar CE. The **self-hosted edition** is this repository: you run the web app
 yourself and build the Android app from it. The **[hosted edition](https://calendar.patryk.pro)** is ready on the web
-and on Google Play. It adds an **end-to-end encrypted cloud** that keeps your devices in sync.
+and on Google Play. It adds an **end-to-end encrypted cloud** that keeps your devices in sync and, since 1.16, lets
+you share a cloud calendar with other people.
 
 **What is free:** in both editions, calendars and tasks **on the device** and on **CalDAV servers**, with no account
 and no time limit. **What is paid:** only the hosted edition's cloud, after a **14-day free trial**.
@@ -177,12 +185,13 @@ and no time limit. **What is paid:** only the hosted edition's cloud, after a **
 | Calendars and tasks on the device, no account    | ✓ free                                   | ✓ free                                                       |
 | CalDAV accounts (Nextcloud, Radicale, iCloud, …) | ✓ free                                   | ✓ free                                                       |
 | End-to-end encrypted cloud that syncs your devices | –                                      | ✓ 14 days free, then a monthly or yearly plan                |
+| Sharing a calendar or task list with another person | through your CalDAV server, if it offers sharing (Nextcloud, …): you set it up there, and a calendar shared with your account appears in the app, read-only if that is all you were given | ✓ cloud calendars, by e-mail, to view or to edit, end-to-end encrypted |
 | Settings that follow you to every device         | –                                        | ✓ with the cloud                                             |
 | Encrypted profile picture, Recovery Kit          | –                                        | ✓ with the cloud                                             |
 | Web app                                          | you host it: [Docker image](#self-hosting-with-docker) or Node | ready at [calendar.patryk.pro](https://calendar.patryk.pro) |
 | Android app                                      | you [build it](#android-app) from this repo | [Google Play](https://play.google.com/store/apps/details?id=pro.patryk.calendar) |
 | Account                                          | none                                     | only for the cloud: an e-mail address and a password         |
-| Ads                                              | none                                     | none on the web. The Google Play app shows one small banner when it is used without a cloud plan; an optional subscription in the app removes it |
+| Ads                                              | none                                     | none                                                         |
 | Server to run and update                         | yours                                    | none                                                         |
 | Price                                            | free and open source (AGPL-3.0)          | free on the device and with CalDAV; the cloud after its 14-day trial: a monthly or yearly plan |
 
@@ -246,6 +255,16 @@ flowchart LR
 | Every event and task, in full | How many calendars and items you have, and their approximate sizes |
 | All settings, holiday calendars, subscriptions | When items were created, changed or deleted |
 | Your profile picture | Your signed-in devices |
+| A shared calendar's name, its events and tasks, and the list of people kept inside it | Which accounts share a calendar, with which role, in which state and since when; their public keys |
+
+**Sharing a calendar** (since 1.16). A shared cloud calendar has keys of its own. The owner's app hands them to each
+person it is shared with, encrypted to that person's public key (X25519 + ML-KEM-768) and signed with Ed25519 and
+ML-DSA-65 together (a signature counts only when both halves verify), so only the people in the calendar can read it,
+and only those who may edit can write an item the others accept. The service passes the keys on without being able to
+open them. It can't add a person or raise a role. Two people can compare a 60-digit safety number, worked out over all
+of each other's public keys, to make sure the service gave each of them the other's real keys. The protocol and its
+limits are in [`docs/ENCRYPTION.md`](docs/ENCRYPTION.md#sharing-a-calendar): among them, that the post-quantum
+library has been reviewed only by its author so far and isn't constant-time.
 
 **Read the code.** The client-side encryption is published in [`src/lib/crypto/`](src/lib/crypto) with fixed test vectors,
 and [`docs/ENCRYPTION.md`](docs/ENCRYPTION.md) specifies it byte for byte. The self-hosted edition doesn't use it; it's
@@ -368,6 +387,29 @@ since the one before and the image to pull. A version is released only after the
 tag. Every image carries its version and the commit it was built from (`org.opencontainers.image.version` and
 `.revision` labels), plus an SBOM and build provenance.
 
+**Newest version only** (since 1.16). Every copy of the web app that is open moves to the version your server runs.
+The build writes `version.json` (`{"version":"1.16.0"}`) into the bundle; the server sends it with
+`Cache-Control: no-store`, and the service worker never answers it from a cache. The app asks its own server for it
+when it starts, when its window gets the focus or the connection comes back (at most once a minute) and every 15
+minutes, without cookies, referrer or redirects, and reads nothing from the answer but a plain `x.y.z` version. Once
+that version is newer than its own, a full page covers the whole app until it is updated: it cannot be put away, and
+the dialogs under it stay as they were. It never covers what is being typed: while something is open that could hold
+unsaved input (a dialog, editor, Settings or search, text typed into a field), a change is on its way (to a CalDAV
+server or into the device's storage) or a CalDAV sync runs, a small notice says that the app updates once that is
+saved or closed, and the full page comes the moment it is (after 10 minutes of waiting it comes anyway, over what is
+open, which stays as it was, and offers once **Go back and save first**: 5 more minutes to save or close it, then the
+update follows, or the full page comes back). Data being moved between accounts (**Move my data…**) is never
+covered, however long it takes: the notice stays while it runs, and the update follows once it is done. The page
+then loads the new version by itself, once per version and tab
+and only with nothing open; otherwise, or when that load still brought the old version, **Load the new version** waits
+for a change on its way to land (at most 30 seconds), asks the server once more and, if it still has the newer
+version, clears the app's cached shell and loads it from the server. Offline, or with the server out of reach, the
+button keeps that cached copy and only loads the page again, so the app still starts; if the server went back to this
+version meanwhile, the lock lifts instead. Calendars, tasks and settings stay as they are. An answer that is missing
+or not a version changes nothing, so a device that is offline keeps working, and a well-formed answer that is not
+newer (a rolled-back release) lifts the lock again. The Android app follows your server only when it is built for it
+([Android app](#android-app)).
+
 ### Without Compose
 
 The same container with `docker run`, locked down like the compose file:
@@ -415,6 +457,17 @@ Every setting is an environment variable: `environment:` in `docker-compose.yml`
 `npm run build` reads the same variables, so a build of your own (and the Android app, which has no server) can carry
 them too; the server's values take precedence.
 
+**The Android app** (read only when it is built, `npm run android:sync`; the server and the browser's app never use
+them, see [Android app](#android-app)):
+
+| Variable           | Default   | What it does                                                                                              |
+| ------------------ | --------- | --------------------------------------------------------------------------------------------------------- |
+| `VITE_UPDATE_URL`  | *(empty)* | The `https://` address of your Calendar CE server. The app asks its `/version.json` for the newest version |
+| `VITE_ANDROID_URL` | *(empty)* | The `https://` address of the APK you built, for **Download the update**                                 |
+
+Both or neither: with only one of them the app looks for no update at all (the build says so). Without them, the
+default, the Android app never asks anyone about updates.
+
 **The server and its DAV proxy:**
 
 | Variable                       | Default        | What it does                                                                                                   |
@@ -441,7 +494,9 @@ Ready-made examples are in [`deploy/`](deploy). Both forward to `127.0.0.1:8787`
 service) listens:
 
 - [`Caddyfile`](deploy/Caddyfile): automatic HTTPS
-- [`nginx.conf`](deploy/nginx.conf): with a Let's Encrypt certificate
+- [`nginx.conf`](deploy/nginx.conf): with a Let's Encrypt certificate. It offers the post-quantum key exchange
+  X25519MLKEM768 first, which needs nginx built against OpenSSL 3.5 or newer (`nginx -V`); the file has the line to use
+  with an older one
 
 Replace `calendar.example.com` with your own domain, and set `VITE_APP_URL=https://your.domain` and
 `CALENDAR_TRUST_PROXY=1` for the app. Both examples allow the DAV proxy's request size (10 MiB) and time (90 s), keep
@@ -496,6 +551,56 @@ A signed release build (`./gradlew assembleRelease`) reads its keystore from the
 `android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without one, the release APK
 is left unsigned.
 
+The app's own HTTPS connections (the native CalDAV client and the background refresh of reminders) use
+[Conscrypt](https://conscrypt.org/) 2.10.0, bundled with the app, not the phone's TLS library. It offers the hybrid
+post-quantum key exchange X25519MLKEM768 first and X25519, P-256 and P-384 after it, on every Android version the app
+runs on. A connection to a server that supports ML-KEM can't be decrypted later by someone who records it now and gets
+a quantum computer one day; a server without it still connects. Only the key exchange changes: certificates and their
+signatures stay classical, and the phone's trust settings (system and user-installed CAs) and the app's certificate
+blocklist still decide whom to trust. Conscrypt isn't installed as a security provider, so nothing else in the app uses
+it, and the web app inside the WebView keeps the system WebView's TLS. If the library can't load on a phone, these
+connections use the phone's TLS as before. Its native code makes the APK larger: about 2 to 3 MB per processor type.
+
+The hybrid key share makes the first TLS message about 1.5 KB instead of about 0.3 KB, and some servers and
+middleboxes can't take that: they reset the connection or answer with an alert ([tldr.fail](https://tldr.fail)). So
+when a handshake that offered ML-KEM breaks off that way, before anything of the request was sent, the request goes
+once more with X25519, P-256 and P-384 only, and that server keeps the classical groups until the app restarts. A
+change is never sent twice, and certificate errors, timeouts and a server that can't be reached are no reason for the
+second try. Someone on the path can force it by breaking off the first handshake, and so get the classical key
+exchange every connection had before the bundled library. Hosts for which `network_security_config.xml` forbids
+plain HTTP never get the second try; this edition's config allows plain HTTP everywhere (CalDAV servers on a LAN), so
+every server can get it.
+
+### Keeping your Android build up to date
+
+By default the Android app never asks anyone whether a newer version is out: not GitHub, not the hosted edition,
+not your server. To keep the people who use your build on the version your server runs, build it with both addresses
+of the [configuration table](#configuration):
+
+```sh
+VITE_UPDATE_URL=https://calendar.example.com \
+VITE_ANDROID_URL=https://calendar.example.com/calendar.apk \
+npm run android:sync
+```
+
+The app then asks `https://calendar.example.com/version.json` when it starts, when it comes back to the front (at
+most once a minute) and every 15 minutes while it is open. The request carries no cookie, credential or referrer, but
+your server sees the device's address and the WebView's user agent. The server answers it with
+`Access-Control-Allow-Origin: *` (that one file only; the app's page is `https://localhost`), so the ready-made image
+needs nothing more. When the server's version is newer than the app's, a full page locks the app with
+**Download the update**, which opens `VITE_ANDROID_URL?v=X.Y.Z` (the server's version) in the browser; reminders it
+has scheduled keep firing. As in
+the browser, it waits with a small notice while something is open or being typed, for at most 10 minutes, and for
+as long as **Move my data…** runs. Without
+a download address the app does not lock, as it would have nothing to offer.
+
+Put the new APK at `VITE_ANDROID_URL` **before** you update the server: from that moment every copy that asks is
+locked until it installs what is at that address. The version in the query keeps a CDN or the phone's browser from
+handing out a copy of the APK of the release before that it kept; check that `VITE_ANDROID_URL?v=X.Y.Z` downloads
+the new file (`sha256sum`) before you update the server. If your server pulls `ghcr.io/sysoppl/calendar-ce:latest`, pin
+the image to the version of your APK instead (see [Updating](#updating)). Both addresses must be `https://`: the
+WebView reads no plain-HTTP answer from the app's page, and an APK should not travel unencrypted.
+
 Prefer a ready-made app? **[Calendar CE on Google Play](https://play.google.com/store/apps/details?id=pro.patryk.calendar)**.
 
 ## Development
@@ -522,6 +627,38 @@ In development the proxy may reach a CalDAV server on your own machine (e.g. Rad
 | `android/`         | The Android shell, native CalDAV client and reminders                |
 | `deploy/`          | Reverse proxy and systemd examples                                   |
 | `scripts/`         | Build helpers, screenshots, end-to-end checks                        |
+
+## Release notes
+
+### 1.16.0
+
+- **Newest version only** ([Updating](#updating), [Android app](#android-app)): once your server runs a newer
+  version, a full page that cannot be put away covers the whole app until it is updated. It never covers what is
+  being typed: while an editor, a dialog or a field with text is open, a change is on its way or a CalDAV sync runs,
+  a small notice says that the app updates once that is saved or closed, and the page comes then. After 10 minutes of
+  waiting it comes anyway, over what is open, which stays as it was, and offers once **Go back and save first**: 5
+  more minutes to save or close it (a press on it leaves Quick Create and the event card open). It never comes over
+  **Move my data…** while that runs, however long it takes: the update follows once the data is moved. The web app
+  loads the new version by itself when nothing is open that could hold unsaved input, and otherwise offers
+  **Load the new version**, which keeps the app's cached copy when your server
+  can't be reached, so a device that is offline keeps working. Calendars, tasks and settings stay as they are. The
+  server sends the new `/version.json` uncached. The Android app asks only the server it was built for
+  (`VITE_UPDATE_URL`, with `VITE_ANDROID_URL` for **Download the update**, linked with the new version in its query
+  so that no cache hands out the old APK); built without them, the default, it never asks anyone.
+- **Post-quantum key exchange on Android** ([Android app](#android-app)): the app's own connections (the CalDAV
+  client and the background refresh of reminders) go through a bundled Conscrypt 2.10.0 and offer the hybrid
+  X25519MLKEM768 first, on every Android version, so a connection to a server that supports it can't be decrypted
+  later with a quantum computer. Servers without it still connect, and one that breaks off the larger handshake is
+  tried once more with the classical groups. Certificates and the phone's trust settings stay as they were. The APK
+  grows by about 2 to 3 MB per processor type. The example [`nginx.conf`](deploy/nginx.conf) now prefers
+  X25519MLKEM768 too.
+- **Reminders every 15 minutes** on Android: CalDAV calendars are refreshed in the background every 15 minutes
+  instead of every hour.
+- **The hosted edition's encryption, published for review** ([`docs/ENCRYPTION.md`](docs/ENCRYPTION.md),
+  [`src/lib/crypto`](src/lib/crypto/README.md)): it now covers sharing a calendar between accounts, with post-quantum
+  hybrid key exchange (X-Wing) and signatures (Ed25519 together with ML-DSA-65), what a broken algorithm would and
+  wouldn't open, test vectors and known-answer tests checked against Node's own implementations. The self-hosted app
+  doesn't call it.
 
 ## Sponsor
 
@@ -553,6 +690,18 @@ also use it in other editions of Calendar CE, such as the hosted one, and keeps 
 ## Security
 
 Please don't report security issues in public issues. See [SECURITY.md](SECURITY.md).
+
+**What the protection rests on.** At rest, the self-hosted edition encrypts your CalDAV passwords: they're sealed with
+AES-256-GCM under a device key that can't be exported (Web Crypto in the browser, the Android Keystore in the app).
+Nothing stored depends on RSA or elliptic curves, so a break of either, by a quantum computer or otherwise, opens
+nothing that's stored. Backup files aren't encrypted.
+
+Everything else is transport: Basic authentication over TLS to your CalDAV server and to your own reverse proxy. What a
+recording of that traffic is worth later depends on the key exchange those servers agree on. The example
+[`nginx.conf`](deploy/nginx.conf) offers the hybrid post-quantum group X25519MLKEM768 first (it needs nginx built
+against OpenSSL 3.5 or newer), Caddy offers it by default in current versions, and the app's Node server (Node 24,
+OpenSSL 3.5) offers it to CalDAV servers that support it. Certificates are classical everywhere today, as no public
+certificate authority issues post-quantum ones yet.
 
 ## License
 

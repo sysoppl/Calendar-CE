@@ -92,3 +92,22 @@ describe('the event sheet on a phone', () => {
     expect(useUi.getState().popover).toBeNull();
   });
 });
+
+describe('the event card on a larger screen', () => {
+  it('stays open under a press on the update lock, whose "Go back and save first" leads back to it, and closes under one elsewhere', () => {
+    act(() => root!.unmount());
+    Object.defineProperty(window, 'matchMedia', { configurable: true, value: (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }) });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    flushSync(() => root!.render(h(EventPopover)));
+    expect(document.querySelector('[data-sheet-handle]')).toBeNull();
+    const lock = document.body.appendChild(document.createElement('div'));
+    lock.setAttribute('role', 'alertdialog');
+    lock.setAttribute('data-app-update-lock', 'web');
+    const back = lock.appendChild(document.createElement('button'));
+    act(() => void back.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(useUi.getState().popover).not.toBeNull();
+    lock.remove();
+    act(() => void document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })));
+    expect(useUi.getState().popover).toBeNull();
+  });
+});
