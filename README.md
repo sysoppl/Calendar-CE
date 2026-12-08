@@ -631,13 +631,29 @@ In development the proxy may reach a CalDAV server on your own machine (e.g. Rad
 
 - **Newest version only** ([Updating](#updating), [Android app](#android-app)): once your server runs a newer
   version, a full page that cannot be put away covers the whole app until it is updated. It never covers what is
-  being typed: while an editor, a dialog or a field with text is open, or a CalDAV sync runs, a small notice says that
-  the app updates once that is saved or closed, and the page comes then (after 10 minutes of waiting it comes anyway,
-  over what is open, which stays as it was). The web app loads the new version by itself when nothing is open that
-  could hold unsaved input, and otherwise offers **Load the new version**; calendars, tasks and settings stay as they are, and a device that is offline keeps working. The server
-  sends the new `/version.json` uncached. The Android app asks only the server it was built for
-  (`VITE_UPDATE_URL`, with `VITE_ANDROID_URL` for **Download the update**); built without them, the default, it
-  never asks anyone.
+  being typed: while an editor, a dialog or a field with text is open, a change is on its way or a CalDAV sync runs,
+  a small notice says that the app updates once that is saved or closed, and the page comes then. After 10 minutes of
+  waiting it comes anyway, over what is open, which stays as it was, and offers once **Go back and save first**: 5
+  more minutes to save or close it. The web app loads the new version by itself when nothing is open that could hold
+  unsaved input, and otherwise offers **Load the new version**, which keeps the app's cached copy when your server
+  can't be reached, so a device that is offline keeps working. Calendars, tasks and settings stay as they are. The
+  server sends the new `/version.json` uncached. The Android app asks only the server it was built for
+  (`VITE_UPDATE_URL`, with `VITE_ANDROID_URL` for **Download the update**, linked with the new version in its query
+  so that no cache hands out the old APK); built without them, the default, it never asks anyone.
+- **Post-quantum key exchange on Android** ([Android app](#android-app)): the app's own connections (the CalDAV
+  client and the background refresh of reminders) go through a bundled Conscrypt 2.10.0 and offer the hybrid
+  X25519MLKEM768 first, on every Android version, so a connection to a server that supports it can't be decrypted
+  later with a quantum computer. Servers without it still connect, and one that breaks off the larger handshake is
+  tried once more with the classical groups. Certificates and the phone's trust settings stay as they were. The APK
+  grows by about 2 to 3 MB per processor type. The example [`nginx.conf`](deploy/nginx.conf) now prefers
+  X25519MLKEM768 too.
+- **Reminders every 15 minutes** on Android: CalDAV calendars are refreshed in the background every 15 minutes
+  instead of every hour.
+- **The hosted edition's encryption, published for review** ([`docs/ENCRYPTION.md`](docs/ENCRYPTION.md),
+  [`src/lib/crypto`](src/lib/crypto/README.md)): it now covers sharing a calendar between accounts, with post-quantum
+  hybrid key exchange (X-Wing) and signatures (Ed25519 together with ML-DSA-65), what a broken algorithm would and
+  wouldn't open, test vectors and known-answer tests checked against Node's own implementations. The self-hosted app
+  doesn't call it.
 
 ## Sponsor
 
