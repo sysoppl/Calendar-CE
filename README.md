@@ -136,6 +136,9 @@
 
 **Android**
 - Native CalDAV client (no proxy, no CORS issues)
+- Post-quantum key exchange (X25519MLKEM768) on the app's own connections (CalDAV, the background refresh of
+  reminders) on every Android version, through a bundled Conscrypt; servers without it still connect (see
+  [Android app](#android-app))
 - Reminders fire even when the app is closed: exact alarms, rescheduled after a reboot, and CalDAV calendars refreshed every 15 minutes in the background
 - Persistent notifications stay pinned: a swipe brings one back at once, without a sound, and so do a restart and an
   app update. **Dismiss** and **Snooze 10 min** end it, and a task's **Done** opens the app and marks the task done
@@ -541,6 +544,16 @@ A signed release build (`./gradlew assembleRelease`) reads its keystore from the
 `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) or from a git-ignored
 `android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without one, the release APK
 is left unsigned.
+
+The app's own HTTPS connections (the native CalDAV client and the background refresh of reminders) use
+[Conscrypt](https://conscrypt.org/) 2.10.0, bundled with the app, not the phone's TLS library. It offers the hybrid
+post-quantum key exchange X25519MLKEM768 first and X25519, P-256 and P-384 after it, on every Android version the app
+runs on. A connection to a server that supports ML-KEM can't be decrypted later by someone who records it now and gets
+a quantum computer one day; a server without it still connects. Only the key exchange changes: certificates and their
+signatures stay classical, and the phone's trust settings (system and user-installed CAs) and the app's certificate
+blocklist still decide whom to trust. Conscrypt isn't installed as a security provider, so nothing else in the app uses
+it, and the web app inside the WebView keeps the system WebView's TLS. If the library can't load on a phone, these
+connections use the phone's TLS as before. Its native code makes the APK larger: about 2 to 3 MB per processor type.
 
 ### Keeping your Android build up to date
 

@@ -17,12 +17,18 @@ import pl.patrykpro.calendar.util.BoundedBody;
 import pl.patrykpro.calendar.util.CertificateBlocklistTest;
 import pl.patrykpro.calendar.util.CleartextPassword;
 import pl.patrykpro.calendar.util.RawServer;
+import pl.patrykpro.calendar.util.TlsProviderTest;
 
 public class CalDavFetcherTest {
 
     @Test
     public void theClientRefusesTheBlockedCertificates() {
         assertTrue(CertificateBlocklistTest.guarded(CalDavFetcher.CLIENT));
+    }
+
+    @Test
+    public void theClientUsesTheBundledTlsLibrary() {
+        assertTrue(TlsProviderTest.bundled(CalDavFetcher.CLIENT));
     }
 
     @Test(timeout = 5000)

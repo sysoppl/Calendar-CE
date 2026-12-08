@@ -12,7 +12,6 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
-import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
@@ -46,6 +45,10 @@ import okhttp3.OkHttpClient;
  * otherwise: on Android that is the Network Security Config's (system and
  * user-installed CAs), so nothing else changes, a private CA or a self-signed
  * CalDAV server included.
+ *
+ * The socket factory comes from {@link TlsProvider}: the bundled Conscrypt
+ * with the post-quantum hybrid key exchange when it loads, the platform's TLS
+ * otherwise. Either one checks the server with the {@link Guard} below.
  */
 public final class CertificateBlocklist {
     private CertificateBlocklist() {}
@@ -77,8 +80,8 @@ public final class CertificateBlocklist {
 
     /**
      * {@code builder} with the platform's trust manager wrapped in a
-     * {@link Guard}. One SSL context serves every client, as OkHttp's own
-     * default would.
+     * {@link Guard}, over the TLS library {@link TlsProvider} chose. One SSL
+     * context serves every client, as OkHttp's own default would.
      */
     public static OkHttpClient.Builder guard(OkHttpClient.Builder builder) {
         Tls current = tls();
@@ -92,9 +95,7 @@ public final class CertificateBlocklist {
             if (tls != null) return tls;
             try {
                 Guard guard = new Guard(platformTrustManager(), BLOCKED_SPKI_SHA256);
-                SSLContext context = SSLContext.getInstance("TLS");
-                context.init(null, new TrustManager[] { guard }, null);
-                tls = new Tls(context.getSocketFactory(), guard);
+                tls = new Tls(TlsProvider.socketFactory(guard), guard);
                 return tls;
             } catch (GeneralSecurityException e) {
                 // Every Android and every JVM has a default TLS context and trust manager.
@@ -131,8 +132,12 @@ public final class CertificateBlocklist {
      * {@link X509ExtendedTrustManager} and hands on the socket or engine, so
      * the platform's check still knows the host (Android's Network Security
      * Config chooses its rules by host and refuses a check without one).
+     *
+     * Public, with public methods: Conscrypt looks the socket variant up by
+     * reflection on one of its paths (its file-descriptor sockets), and a
+     * class it cannot access would leave it the variant without a host.
      */
-    static final class Guard extends X509ExtendedTrustManager {
+    public static final class Guard extends X509ExtendedTrustManager {
         private final X509TrustManager delegate;
         private final Set<String> blocked;
 
