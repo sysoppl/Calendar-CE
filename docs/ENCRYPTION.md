@@ -21,12 +21,12 @@ chapter [Sharing a calendar](#sharing-a-calendar) covers how the keys travel fro
 | Deterministic ids             | HMAC-SHA-256                                                 |
 | Randomness                    | `crypto.getRandomValues` (Web Crypto)                       |
 | Key encapsulation (sharing)   | X-Wing: X25519 + ML-KEM-768, a hybrid KEM                    |
-| Signatures (sharing)          | Ed25519, checked strictly (RFC 8032, no ZIP 215 leniency)    |
+| Signatures (sharing)          | Ed25519 and ML-DSA-65 together, a hybrid: both must verify  |
 | Safety number (sharing)       | SHA-512, 5200 rounds per person                              |
 
 Everything in the first five rows except Argon2id is the browser's built-in Web Crypto. Argon2id comes from
 [`hash-wasm`](https://github.com/Daninet/hash-wasm) 4.12.0 and runs in a Web Worker. The three sharing rows come from
-the noble libraries: X-Wing with ML-KEM-768 from
+the noble libraries: X-Wing with ML-KEM-768, and ML-DSA-65 (FIPS 204), from
 [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum) 0.7.1, Ed25519 and the X25519 inside X-Wing
 from [`@noble/curves`](https://github.com/paulmillr/noble-curves) 2.4.0, SHA-512 from
 [`@noble/hashes`](https://github.com/paulmillr/noble-hashes) 2.4.0. They are loaded the first time one of them is
@@ -135,9 +135,18 @@ none of the keys. In this chapter the *owner* is the account that shares, a *mem
 ```
 kemSeed  = HKDF(K_data, "cal/v1/share/kem", 32)                X-Wing key pair = keygen(kemSeed); public key 1216 bytes
 sigSeed  = HKDF(K_data, "cal/v1/share/sig", 32)                Ed25519 secret key; public key 32 bytes
-card     = {"v":1,"u":userId,"k":b64(kemPublic),"s":b64(sigPublic),"p":b64(selfSig)}
-           selfSig = Ed25519(sigSeed, "cal/v1/share/card" ‖ F(project) ‖ F(userId) ‖ F(kemPublic) ‖ F(sigPublic))
-cardId   = hex(SHA-256(kemPublic ‖ sigPublic))                 names a card
+pqSeed   = HKDF(K_data, "cal/v1/share/mldsa", 32)              ML-DSA-65 key pair = ML-DSA.KeyGen_internal(pqSeed)
+                                                               (FIPS 204); public key 1952 bytes
+ownKey   = HKDF(K_data, "cal/v1/share/own", 32)                the account's own key, checked by nobody else
+card     = {"v":2,"u":userId,"k":b64(kemPublic),"s":b64(sigPublic),"q":b64(pqPublic),"p":b64(selfSig)}
+           selfSig = Sig(the card's own keys,
+                         "cal/v1/share/card" ‖ F(project) ‖ F(userId) ‖ F(kemPublic) ‖ F(sigPublic) ‖ F(pqPublic))
+cardId   = hex(SHA-256(kemPublic ‖ sigPublic ‖ pqPublic))      names a card
+pqHash   = hex(SHA-256(pqPublic))                              names an ML-DSA key in a roster
+
+M'       = "cal/v1/share/ed25519+ml-dsa-65" ‖ M                 M: the message of a document, below
+Sig(M)   = Ed25519.Sign(sigSeed, M') ‖ ML-DSA-65.Sign(pqSecret, M', ctx = "cal/v1/share")
+                                                               64 + 3309 = 3373 bytes, both halves always checked
 
 CK_g     = 32 random bytes                                     the calendar key of generation g = 0, 1, 2, …
 K_sdata  = HKDF(CK_g, "cal/v1/share/data", 32)                 the calendar's details, its events and tasks
@@ -145,33 +154,57 @@ K_srem   = HKDF(CK_g, "cal/v1/share/reminders", 32)            its reminder list
 K_sids   = HKDF(CK_0, "cal/v1/share/ids", 32)                  HMAC key for row ids, always from generation 0
 
 (ct, ss) = X-Wing.encapsulate(member's kemPublic)              ct 1120 bytes, ss 32 bytes
-w        = envelope of kind 6 under ss, context {project, "share", calendarId, memberId}, of
-           {"v":1,"c":calendarId,"o":ownerId,"keys":[{"g":0,"k":b64(CK_0)},…]}
-grant    = {"v":1,"c":calendarId,"o":ownerId,"m":memberId,"ct":b64(ct),"w":w,"sig":b64(sig)}
-           sig = Ed25519(owner's sigSeed, "cal/v1/share/grant" ‖ F(project) ‖ F(c) ‖ F(o) ‖ F(m) ‖ F(ct) ‖ F(w))
+kw       = ss                                                  for a member
+kw       = HKDF(ss, salt = ownKey, "cal/v1/share/own-grant", 32)   for the owner's grant to itself
+w        = envelope of kind 6 under kw, context {project, "share", calendarId, memberId}, of
+           {"v":2,"c":calendarId,"o":ownerId,"keys":[{"g":0,"k":b64(CK_0)},…]}
+grant    = {"v":2,"c":calendarId,"o":ownerId,"m":memberId,"ct":b64(ct),"w":w,"sig":b64(sig)}
+           sig = Sig(owner, "cal/v1/share/grant" ‖ F(project) ‖ F(c) ‖ F(o) ‖ F(m) ‖ F(ct) ‖ F(w))
 
-body     = {"v":1,"c":calendarId,"o":ownerId,"n":version,"g":current generation,
-            "members":[{"u":userId,"r":"r"|"w","s":b64(sigPublic),"k":cardId}],
-            "former":[{"u":userId,"s":b64(sigPublic),"g":generation from which their writes no longer count}],
+body     = {"v":2,"c":calendarId,"o":ownerId,"n":version,"g":current generation,
+            "members":[{"u":userId,"r":"r"|"w","s":b64(sigPublic),"q":pqHash,"k":cardId}],
+            "former":[{"u":userId,"s":b64(sigPublic),"q":pqHash,"g":generation from which their writes no longer count}],
             "at":milliseconds}                                 as JSON text
-roster   = {"b":body,"sig":b64(sig)}
-           sig = Ed25519(owner's sigSeed, "cal/v1/share/roster" ‖ F(project) ‖ u32(byte length of body) ‖ body)
+m        = "cal/v1/share/roster" ‖ F(project) ‖ u32(byte length of body) ‖ body
+roster   = {"b":body,"sig":b64(Sig(owner, m)),"own":b64(tag)}
+           tag = HMAC-SHA-256(HKDF(owner's ownKey, "cal/v1/share/own-roster", 32), m)
 
-item     = Ed25519(author's sigSeed, "cal/v1/share/item"   ‖ F(project) ‖ F(calendarId) ‖ F(rowId) ‖ u32(g) ‖ SHA-256(content))
-meta     = Ed25519(owner's sigSeed,  "cal/v1/share/meta"   ‖ F(project) ‖ F(calendarId) ‖ u32(g) ‖ SHA-256(content))
-digest   = Ed25519(author's sigSeed, "cal/v1/share/digest" ‖ F(project) ‖ F(calendarId) ‖ u32(g) ‖ SHA-256(content))
+item     = Sig(author, "cal/v1/share/item"   ‖ F(project) ‖ F(calendarId) ‖ F(rowId) ‖ u32(g) ‖ SHA-256(content))
+meta     = Sig(owner,  "cal/v1/share/meta"   ‖ F(project) ‖ F(calendarId) ‖ u32(g) ‖ SHA-256(content))
+digest   = Sig(author, "cal/v1/share/digest" ‖ F(project) ‖ F(calendarId) ‖ u32(g) ‖ SHA-256(content))
 ```
 
 `F(x)` is the envelope's (byte length as u16 BE ‖ x), `u32` is big-endian, `b64` is standard base64. A label stands in
-front of a signed message without a length.
+front of a signed message without a length. All documents (cards, grants and what they seal, rosters) are of version
+2; version 1, signed with Ed25519 alone, is read nowhere.
 
 Why it's built this way:
 
-- **The identity is derived, not stored.** Both key pairs come from `K_data`, so every device of an account has the
-  same identity as soon as it has unlocked the account, and no secret half is ever uploaded or written down. Each
-  purpose has its own HKDF label, so the identity is unrelated to every other key of the account.
+- **The identity is derived, not stored.** All three key pairs and the account's own key come from `K_data`, so every
+  device of an account has the same identity as soon as it has unlocked the account, and no secret half is ever
+  uploaded or written down. Each purpose has its own HKDF label, so the identity is unrelated to every other key of the
+  account.
 - **A hybrid key exchange.** X-Wing combines X25519 with ML-KEM-768. Someone who records a grant today and later
   breaks one of the two still can't open it.
+- **Hybrid signatures, both halves always.** Every signature in sharing is an Ed25519 signature and an ML-DSA-65
+  signature of the same bytes, and it counts only when both verify: Ed25519 strictly (RFC 8032, no ZIP 215 leniency),
+  ML-DSA-65 with FIPS 204's ML-DSA.Verify and the same context. Both are always checked, and no form with one half is
+  made or read. A signature has a fixed length (4500 characters of base64), so one with a half missing doesn't even
+  parse. `M'` names the pair of algorithms, and every `M` starts with a label of its own and gives each field with its
+  length, so a half can't be moved to another document or another kind of document. Forging a signature takes
+  breaking both Ed25519 and ML-DSA-65.
+- **ML-DSA signs hedged.** That is FIPS 204's default: 32 fresh random bytes go into every signature. The library is
+  plain JavaScript and nothing in it is constant-time. Signed deterministically, the same message signed again (a
+  roster, the calendar's details or a reminder list written once more) would run exactly the same computation again,
+  which is what fault attacks and side channels averaged over many runs need. With a broken random source, a hedged
+  signature is still as strong as a deterministic one. Ed25519 stays deterministic (RFC 8032). Only the test vectors
+  fix ML-DSA's randomness.
+- **The account's own key.** `ownKey` never leaves the account's devices and goes into nothing anybody else could
+  check. It answers one question for the owner's own devices: did this account make it? Every roster carries a tag
+  made with it, and the owner's grant to itself is sealed with a key bound to it. The owner's devices take a roster of
+  their own calendar only with the right tag, and open their own grant only with that key, on top of the signatures.
+  So even someone who can forge both halves of the owner's signatures can't make the owner's devices take a roster or
+  a key of their own calendar that the account didn't make. Members don't hold the key and don't check the tag.
 - **Signatures, because encryption alone doesn't say who wrote something.** Every member of a calendar holds its
   keys, viewers included. Without author signatures a viewer could write an item that opens correctly for everybody
   else. With them, a viewer can't forge one, not even together with the service.
@@ -184,20 +217,23 @@ Why it's built this way:
 
 ### Cards and the safety number
 
-The card is the public half of an identity: the two public keys and the account's user id, signed with the card's own
-signing key. A reader checks its form, the key sizes, that it names the person expected, and the signature. That
-proves that whoever made the card holds the secret key. It does not prove that the key belongs to the person: the
-service passes cards on, and could pass on one of its own. Two things stand against that.
+The card is the public half of an identity: the three public keys and the account's user id, signed with the card's
+own signing keys. A reader checks its form, the key sizes, that it names the person expected, and the signature (both
+halves). That proves that whoever made the card holds the secret keys. It does not prove that the keys belong to the
+person: the service passes cards on, and could pass on one of its own. Two things stand against that.
 
 - **The first card seen is remembered.** An app notes the `cardId` of the first card it sees for a person, in the
   account's own end-to-end encrypted settings, so every device of the account knows it. If the service later presents
   a different card for that person, the app reports "keys changed": it hands nothing over to that person, and takes
   nothing new from such an owner, until the two have compared the safety number again.
-- **The safety number.** It is Signal's numeric fingerprint, computed over both cards. Per person, with
-  `key = sigPublic ‖ kemPublic`: `h = SHA-512(0x00 0x00 ‖ key ‖ utf8(userId) ‖ key)`, then 5199 times
-  `h = SHA-512(h ‖ key)`, 5200 hashes in all. The first 30 bytes of `h` are read as six 5-byte big-endian numbers, each
-  taken mod 100000 and written with five digits. That gives 30 digits per person. The two halves, sorted, give 60
-  digits, shown as 12 groups of 5.
+- **The safety number.** It is Signal's numeric fingerprint, computed over both cards. Per person, with `key` = the
+  32 bytes of the person's `cardId` (so all three public keys): `h = SHA-512(0x00 0x00 ‖ key ‖ utf8(userId) ‖ key)`,
+  then 5199 times `h = SHA-512(h ‖ key)`, 5200 hashes in all. The first 30 bytes of `h` are read as six 5-byte
+  big-endian numbers, each taken mod 100000 and written with five digits. That gives 30 digits per person. The two
+  halves, sorted, give 60 digits, shown as 12 groups of 5. Each half is worth about 100 bits (10^30 ≈ 2^99.7): to show
+  somebody a card of its own with the real person's half, the service would have to find keys whose half matches it,
+  some 10^30 tries of 5200 hashes each. A card that differs in any key, the ML-DSA key included, has another `cardId`
+  and so, but for that chance, another half.
 
 Both apps arrive at the same number only if each holds the other's real card. Two people who compare it over a
 channel the service doesn't control (in person, on a call) therefore know that nobody put other keys between them.
@@ -221,17 +257,19 @@ written before are **not** encrypted again; they stay readable under their old g
 
 A grant carries the calendar keys to one member. Only the owner's app makes one, and only for a card it has
 remembered. It encapsulates a fresh secret to the member's X-Wing key, seals the list of keys under that secret in an
-envelope of kind 6 that is bound to the calendar and the member, and signs the whole with the owner's signing key.
-The list always holds generation 0 and the newest 63 others, 64 at most. The owner also makes a grant addressed to
-itself, which is how the owner's other devices get the keys.
+envelope of kind 6 that is bound to the calendar and the member, and signs the whole with both of the owner's signing
+keys. The list always holds generation 0 and the newest 63 others, 64 at most. The owner also makes a grant addressed
+to itself, which is how the owner's other devices get the keys. Its list is sealed under a key derived from the
+secret and the account's own key (`kw` above), so it opens only with that key: no grant made by anybody else, even
+with both of the owner's signatures forged, ever adds a key to the owner's own calendar.
 
 The member's app checks, in this order, and stops at the first failure:
 
 1. the grant's form and sizes;
 2. that it names this calendar, this owner and this member;
-3. the owner's signature, with the owner's remembered card;
-4. that the encapsulated secret opens with the member's own key, and the envelope with that secret, as kind 6, for
-   this calendar and this member;
+3. the owner's signature, both halves, with the owner's remembered card;
+4. that the encapsulated secret opens with the member's own key, and the envelope with that secret (for the owner's
+   own grant, with the key derived from it and the account's own key), as kind 6, for this calendar and this member;
 5. that the sealed list names the same calendar and owner again;
 6. that it holds between 1 and 64 keys of 32 bytes, each generation once, generation 0 among them.
 
@@ -251,28 +289,39 @@ only with the next one the owner's app makes after their safety number has been 
 ### The roster
 
 The roster is the owner's signed statement of who may read and who may write. It is signed, not encrypted: it holds
-account ids, roles, public signing keys and the generation number, which the service knows anyway.
+account ids, roles, public Ed25519 keys, hashes of the ML-DSA keys and the generation number, which the service
+knows anyway.
 
 | Field | Meaning |
 | ----- | ------- |
 | `n` | The roster's version. One higher with every change |
 | `g` | The current key generation |
-| `members` | Up to 20 people: user id, role (`r` view, `w` edit), public signing key, `cardId` |
-| `former` | Up to 50 people who used to be writers, each with the generation from which their writes no longer count |
+| `members` | Up to 20 people: user id, role (`r` view, `w` edit), Ed25519 key, `pqHash` of the ML-DSA key, `cardId` |
+| `former` | Up to 50 people who used to be writers, each with Ed25519 key, `pqHash` and the generation from which their writes no longer count |
+| `own` (outside the body) | The owner's tag, made with the account's own key; only the owner's own devices check it |
 
-A reader checks the owner's signature with the owner's remembered card, then that the roster is for this calendar
-and this owner, and refuses one whose version is lower than the highest it has seen for that calendar and owner.
+People are named by the hash of their ML-DSA key, not the key: the keys themselves (2604 characters each) would make
+the largest roster some 204 000 characters. A value they write carries the key (below).
+
+A reader checks the owner's signature (both halves) with the owner's remembered card; on the owner's own devices, for
+a calendar of their own, it checks the tag with the account's own key as well. Then it checks that the roster is for
+this calendar and this owner, and refuses one whose version is lower than the highest it has seen for that calendar
+and owner.
 That highest version is kept in the account's encrypted settings, per calendar and owner, so the service can't hand
 out an old roster again to a device of an account that has seen a newer one, and a roster of anybody else can't raise
 the number the real owner's rosters must pass.
 
 A writer who leaves, is removed or becomes a viewer moves to `former` with the new generation, so that what they
 wrote before still counts. A viewer never does. A former writer who is made a writer again leaves `former`; a later
-removal or demotion gives them a new entry with its own generation.
+removal or demotion gives them a new entry with its own generation. A former writer keeps the Ed25519 key and the
+`pqHash` in the roster, so what they wrote before still verifies.
 
 ### Author signatures and what a reader accepts
 
-Every value written to a shared calendar carries its author's user id and signature inside the sealed plaintext.
+Every value written to a shared calendar carries its author's user id and signature inside the sealed plaintext. A
+value written by anybody but the owner also carries the author's ML-DSA public key, since the roster names it only by
+its hash; the owner's values carry none (the owner's card has the key). A carried key counts only when its SHA-256 is
+the `pqHash` the roster gives for that author.
 
 | Value | Sealed as | Who may sign | Signed message |
 | ----- | --------- | ------------ | -------------- |
@@ -285,13 +334,40 @@ An event or task counts only when all of this holds:
 1. the envelope opens with the key of the generation its header names, for its row and the calendar's owner;
 2. the plaintext names the same calendar;
 3. the author is somebody whose writes count at that generation by the verified roster: the owner, a member with
-   role `w`, or a former writer whose roster generation is higher than the item's; and the signature verifies with
-   that person's key;
+   role `w`, or a former writer whose roster generation is higher than the item's; and the signature verifies, both
+   halves, with that person's keys;
 4. the generation is not lower than the one at which this device accepted the same item before.
 
 The calendar's details count only when signed by the owner. An item that fails is not shown and is not taken for a
 deletion: the device keeps the copy it has and counts the item as unreadable. The reminder list is the exception
 described under [Known limits](#known-limits).
+
+### Sizes
+
+Every document is ASCII. The largest ones, with every id at 128 characters (the most `share.ts` takes), generations
+at 2^32 - 1 and versions and times at 2^53 - 1:
+
+```
+base64   X-Wing key 1216 → 1624, ciphertext 1120 → 1496, Ed25519 key 32 → 44,
+         ML-DSA-65 key 1952 → 2604, Sig 3373 → 4500, roster tag 32 → 44
+card     42 (JSON) + 128 (u) + 1624 + 44 + 2604 + 4500                          =  8 942   limit 10 240
+grant    keys sealed in w: {"v","c","o","keys"} with 64 entries {"g","k"}        =  4 629 bytes
+         (12 + 128 + 7 + 128 + 10 + 64 × 57 + the digits of g (1 + 63 × 10) + 63 + 2)
+         envelope: 8 + 32 + 32 + 5120 (4 + 4 629, to a multiple of 512) + 16    =  5 208 bytes → w 6 944
+         52 (JSON) + 3 × 128 (c, o, m) + 1496 + 6944 + 4500                       = 13 376   limit 16 384
+roster   body: 360 (its fields, empty lists) + 20 members × 337 + 19 + 50 former × 273 + 49 = 20 818
+         as a string in the outer JSON its 1 120 quotes take a backslash each    = 21 938
+         26 (JSON) + 21 938 + 4500 + 44                                           = 26 508   limit 32 768
+```
+
+`share.ts` refuses longer texts (`MAX_CARD_LENGTH`, `MAX_GRANT_LENGTH`, `MAX_ROSTER_LENGTH`), and `share.test.ts`
+checks that the largest documents are exactly these lengths. The signature, the author and the carried key add at
+most 7 161 characters to a value before it is sealed, so a shared item is some 7 KB larger than the same item in a
+private calendar.
+
+Signing costs time as well. Measured in Node 24 on one x86-64 core: ML-DSA-65 signs (hedged) in about 11 ms and
+verifies in 2.9 ms, Ed25519 in 1 ms and 2.3 ms. A new generation for 20 members (21 grants and a roster) takes about
+0.4 s, and checking 2000 items about 11 s, twice as long as with Ed25519 alone; a phone is some 2 to 4 times slower.
 
 ### What the app trusts
 
@@ -316,11 +392,21 @@ The service stores and delivers; these rules decide what a device does with what
   card, under the very address the invitation went to, and whom the owner never removed from this calendar. Anybody
   else, such as a person compared under another address or one the owner removed before, waits for the owner's
   confirmation, and the app says why.
+- **One rule for every grant.** The owner's app makes a grant that opens for a person, those of a new generation
+  included, only when the owner's encrypted settings hold the owner's confirmation of that person for that calendar,
+  the owner hasn't taken them out since, and the card is exactly the one confirmed then or one whose safety number was
+  compared later. Anybody else in a new generation gets a [withheld grant](#the-grant). Nothing the service shows (a
+  roster, a card, a member's state) and no signature is enough: a member listed in a roster is never remembered on
+  first sight, only a person who accepted one of the owner's invitations is. So a service that could forge every
+  signature of the owner still gets no key out of the owner's app.
 - **The owner's app builds the member list from what it verified and from the owner's own decisions.** A new roster
   starts from the last roster the app verified. A person joins only through an invitation the owner made and the
   owner's confirmation, with the role the owner chose; a role changes only when the owner changes it. What the
   service says about members never goes into a roster. The service can cause a removal, by no longer listing someone
-  as a member. It can't raise a role, or add a person the owner didn't confirm.
+  as a member. It can't raise a role, or add a person the owner didn't confirm. A roster of one of the account's own
+  calendars that lacks the account's tag, or names anybody the owner never confirmed for that calendar, wasn't made by
+  the owner's app: it isn't taken, whatever its signatures, the app warns about it, and while the service shows it
+  nothing is done to that calendar (no new generation, confirmation, role change or removal).
 - **A device writes only with the newest generation it has seen** in a verified roster or grant. The highest
   generation seen is kept with the highest roster version, per calendar and owner, in the account's encrypted
   settings, so every device of the account knows it. If a device doesn't hold that key yet, the calendar is read-only
@@ -338,7 +424,7 @@ The service stores and delivers; these rules decide what a device does with what
 | All settings, holiday calendars, subscription addresses | Approximate sizes (after padding) |
 | Your profile picture, reminder digests | When items are created, changed and deleted; your signed-in devices |
 | A shared calendar's name, colour and description, its events and tasks, its reminder list, and the list of people kept inside it (their addresses and names) | Which accounts share a calendar, who owns it, each person's role (view or edit), the state of each invitation and membership, and when each changed |
-| The calendar keys of every generation. Each account's sharing secrets are never stored at all | Each account's card (public keys only) and the signed roster (account ids, roles, public signing keys, the generation number) |
+| The calendar keys of every generation. Each account's sharing secrets, its own key included, are never stored at all | Each account's card (public keys only) and the signed roster (account ids, roles, public Ed25519 keys and hashes of the ML-DSA keys, the generation number) |
 | | A keyed hash of an invited e-mail address, until the invitation is matched to an account or ends |
 
 The service *can* refuse service, delete data, or hand back an older copy of an item. It *can't* read your data, or
@@ -401,10 +487,35 @@ Sharing adds these:
   old items. What bounds this is what was seen before: the highest roster version and generation the account has seen
   for that calendar and owner, and the generation at which the device accepted each item. A device that was never
   shown anything newer can't tell.
-- **The post-quantum half has not been independently audited.** ML-KEM-768 and the X-Wing combiner come from
-  `@noble/post-quantum`, which has so far been audited only by its own author, and X-Wing itself is still a draft
-  specification (draft-connolly-cfrg-xwing-kem). The classical half (X25519) and the signatures (Ed25519) come from
-  `@noble/curves`, which has been audited independently. X-Wing is a hybrid: an attacker has to break both halves.
+- **The post-quantum halves come from a library that only its author has reviewed, and that isn't constant-time.**
+  X25519 and Ed25519 come from `@noble/curves`, and SHA-512 from `@noble/hashes`, both audited independently.
+  ML-KEM-768, the X-Wing combiner and ML-DSA-65 come from `@noble/post-quantum`, which so far has been reviewed only by
+  its own author (its README says so), never independently. Being plain JavaScript, it isn't constant-time: a timing
+  or other side channel on the device could leak its secret keys, and then only the classical half would stand. X-Wing
+  itself is still a draft specification (draft-connolly-cfrg-xwing-kem). The known-answer tests (see
+  [Check it yourself](#check-it-yourself)) show that the library computes what the standards say, not that it leaks
+  nothing.
+- **Breaking one primitive gives an attacker (the service, or anybody with its data) next to nothing.**
+  - The elliptic curves (X25519 and Ed25519, say with a quantum computer): nothing. The keys in grants stay sealed by
+    ML-KEM-768, and no signature can be made without ML-DSA-65 as well.
+  - ML-DSA-65 alone: nothing. Every signature still needs Ed25519.
+  - ML-KEM-768 alone: nothing. The grants stay sealed by X25519, and the signatures aren't touched.
+  - SHA-256: HKDF, HMAC and the envelopes use it only as a keyed function, which a collision attack doesn't break;
+    Ed25519 hashes with SHA-512 behind a secret nonce, and ML-DSA and ML-KEM use SHA-3. But an author signature covers
+    the SHA-256 of the value (both halves sign that hash), so someone who could get an author to sign one of two
+    crafted values with the same hash could make the other count in its place. A second preimage, much more than a
+    collision, would give more: a card with other keys but the same `cardId` would pass the remembered card, the
+    owner's confirmation and the safety number, and a member's ML-DSA key could be swapped for another with the hash
+    the roster names, leaving only Ed25519 for that member's values. A break of SHA-256 as a keyed function would
+    break the envelopes of all data, private as well as shared.
+- **Breaking two together.** The elliptic curves and ML-KEM-768: the grants the service keeps open, so whoever holds
+  them reads every shared calendar. The elliptic curves and ML-DSA-65 (both halves of every signature): the attacker
+  can sign in anybody's name. The owner's devices still take no roster and no key of their own calendar that the
+  account didn't make (the tag and the own grant need the account's own key), and hand keys to nobody the owner didn't
+  confirm; the keys they hand out stay sealed by X-Wing. The members' devices are open to it, though: a forged roster
+  can change for them who may write, forged author signatures make values of anybody who holds the keys count, and a
+  forged grant of a newer generation with a key of the attacker's makes them write with it, so that what they write
+  from then on can be read. Remembering the owner's card doesn't help there: nothing has to be swapped.
 - **A roster keeps only the newest 50 former writers.** When one more joins them, the oldest entry is dropped, and
   what that person wrote is no longer accepted until somebody who may edit saves it again.
 - **A writer can change or delete any item of the calendar.** That is what the right to edit means; there is no
@@ -425,12 +536,21 @@ them and against an independent reference implementation written with Node's own
 
 Sharing has its own tests in [`share.test.ts`](../src/lib/crypto/share.test.ts): identities, cards, the safety number,
 calendar keys, grants, rosters and author signatures, each with the changed, misdirected and malformed inputs that
-must be refused. The `sharing` section of `vectors.json` fixes two identities with their cards, their safety number,
-three key generations with their working keys and row ids, one grant (made with fixed randomness), one roster and one
-signature of each kind with the exact bytes that were signed. To run only these:
+must be refused, signatures with either half forged or swapped among them, the own tag and the own grant, and the
+exact lengths of the largest documents. The `sharing` section of `vectors.json` fixes two identities (with the
+ML-DSA seed and key and the account's own key) with their cards, their safety number, three key generations with
+their working keys and row ids, one grant and one grant of the owner to itself (made with fixed randomness, ML-DSA's
+included), one roster with its tag and one signature of each kind with the exact bytes that were signed;
+`vectors.test.ts` checks the ML-DSA halves with Node's own ML-DSA (OpenSSL) as well.
+
+[`kat.json`](../src/lib/crypto/kat.json), checked by [`kat.test.ts`](../src/lib/crypto/kat.test.ts), holds known-answer
+tests of the post-quantum primitives: ML-DSA-65 against NIST's ACVP vectors (key generation, deterministic and hedged
+signing with a context, and verification with every kind of failure), each case also checked with Node's ML-DSA, plus
+fresh keys signed by each implementation and checked by the other; and X-Wing against the three test vectors of its
+draft specification. The file says where each vector comes from. To run only these:
 
 ```sh
-npx vitest run src/lib/crypto/share.test.ts src/lib/crypto/vectors.test.ts
+npx vitest run src/lib/crypto/share.test.ts src/lib/crypto/vectors.test.ts src/lib/crypto/kat.test.ts
 ```
 
 Found a weakness? Please report it privately, as described in [SECURITY.md](../SECURITY.md).

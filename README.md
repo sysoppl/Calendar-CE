@@ -255,11 +255,13 @@ flowchart LR
 | A shared calendar's name, its events and tasks, and the list of people kept inside it | Which accounts share a calendar, with which role, in which state and since when; their public keys |
 
 **Sharing a calendar** (since 1.16). A shared cloud calendar has keys of its own. The owner's app hands them to each
-person it is shared with, encrypted to that person's public key (X25519 + ML-KEM-768) and signed, so only the people
-in the calendar can read it, and only those who may edit can write an item the others accept. The service passes
-the keys on without being able to open them. It can't add a person or raise a role. Two people can compare a
-60-digit safety number to make sure the service gave each of them the other's real keys. The protocol and its limits
-are in [`docs/ENCRYPTION.md`](docs/ENCRYPTION.md#sharing-a-calendar).
+person it is shared with, encrypted to that person's public key (X25519 + ML-KEM-768) and signed with Ed25519 and
+ML-DSA-65 together (a signature counts only when both halves verify), so only the people in the calendar can read it,
+and only those who may edit can write an item the others accept. The service passes the keys on without being able to
+open them. It can't add a person or raise a role. Two people can compare a 60-digit safety number, worked out over all
+of each other's public keys, to make sure the service gave each of them the other's real keys. The protocol and its
+limits are in [`docs/ENCRYPTION.md`](docs/ENCRYPTION.md#sharing-a-calendar): among them, that the post-quantum
+library has been reviewed only by its author so far and isn't constant-time.
 
 **Read the code.** The client-side encryption is published in [`src/lib/crypto/`](src/lib/crypto) with fixed test vectors,
 and [`docs/ENCRYPTION.md`](docs/ENCRYPTION.md) specifies it byte for byte. The self-hosted edition doesn't use it; it's
