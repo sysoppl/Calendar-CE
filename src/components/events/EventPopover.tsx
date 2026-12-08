@@ -67,7 +67,7 @@ export function EventPopover() {
     const onDown = (e: PointerEvent) => {
       const el = refs.floating.current;
       const target = e.target as HTMLElement;
-      if (el && !el.contains(target) && !target.closest('[data-occ],[role="dialog"],[role="menu"],[role="listbox"]')) close();
+      if (el && !el.contains(target) && !target.closest('[data-occ],[role="dialog"],[role="menu"],[role="listbox"],[data-app-update-lock]')) close();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
