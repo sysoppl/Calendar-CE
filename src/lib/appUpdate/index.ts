@@ -9,7 +9,7 @@ import { createAppUpdate, type AppUpdateController } from './controller';
 export { compareVersions, isNewer, parseVersion } from './version';
 export { readVersionAnswer, fetchVersionAnswer, type VersionAnswer } from './answer';
 export { safeToReload, type ReloadProbe } from './reload';
-export { updateChannel, type UpdateChannel } from './channel';
+export { downloadLink, updateChannel, type UpdateChannel } from './channel';
 export { useAppUpdate, createAppUpdate, APP_UPDATE_TIMING, INITIAL_APP_UPDATE, type AppUpdateState } from './controller';
 
 /** The file the build writes into the web bundle (scripts/version-file.mjs). */

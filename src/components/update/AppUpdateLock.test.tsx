@@ -91,7 +91,8 @@ describe('the app lock', () => {
     draw(h(AppUpdateLock, { downloadUrl: 'https://calendar.example.com/calendar.apk' }));
     const link = action() as HTMLAnchorElement;
     expect(link.tagName).toBe('A');
-    expect(link.getAttribute('href')).toBe('https://calendar.example.com/calendar.apk');
+    // The version in the query: a CDN or the phone's browser that kept the APK of the release before cannot answer with it.
+    expect(link.getAttribute('href')).toBe('https://calendar.example.com/calendar.apk?v=1.16.1');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     expect(link.textContent).toBe('Download the update');
     expect(lock()!.textContent).toContain('Download and install it');

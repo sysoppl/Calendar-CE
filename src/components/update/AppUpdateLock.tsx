@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { CircleArrowUp, Download, RefreshCw } from 'lucide-react';
 import { useT } from '@/i18n';
-import { ANDROID_UPDATE, updateNow, useAppUpdate } from '@/lib/appUpdate';
+import { ANDROID_UPDATE, downloadLink, updateNow, useAppUpdate } from '@/lib/appUpdate';
 import { Button } from '@/components/ui/Button';
 import { setAppLock, trapTab } from '@/components/ui/Modal';
 import { TOUCH_AREA } from '@/components/ui/touch';
@@ -16,8 +16,9 @@ const LINK = 'bg-primary text-primary-contrast hover:bg-primary-hover mt-6 inlin
  * button, no way out but the update) and keeps the focus; what is open under
  * it stays as it was. One button per channel: the browser loads the new
  * version, the Android app built with a server links the download of the
- * new APK (VITE_ANDROID_URL). Nothing the server answered is shown: only this
- * copy's own version, as text.
+ * new APK (VITE_ANDROID_URL, with the new version in its query). Nothing the
+ * server answered is shown: only this copy's own version, as text, and the
+ * new version's number (a plain x.y.z) in the download's query.
  */
 export function AppUpdateLock({ downloadUrl = ANDROID_UPDATE.downloadUrl }: { downloadUrl?: string }) {
   const locked = useAppUpdate((s) => s.locked);
@@ -48,7 +49,7 @@ function Waiting() {
 
 function Lock({ downloadUrl }: { downloadUrl: string }) {
   const t = useT();
-  const { channel, busy } = useAppUpdate();
+  const { channel, busy, latest } = useAppUpdate();
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -77,7 +78,7 @@ function Lock({ downloadUrl }: { downloadUrl: string }) {
 
   const action =
     channel === 'android' ? (
-      <a href={downloadUrl} target="_blank" rel="noopener noreferrer" className={LINK} data-update-action="download">
+      <a href={downloadLink(downloadUrl, latest)} target="_blank" rel="noopener noreferrer" className={LINK} data-update-action="download">
         <Download size={16} aria-hidden />
         {t('app.update.download')}
       </a>

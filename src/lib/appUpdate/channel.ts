@@ -33,3 +33,25 @@ export function updateChannel(facts: ChannelFacts): UpdateChannel {
   if (facts.platform !== 'android') return 'none';
   return facts.versionUrl && facts.downloadUrl ? 'android' : 'none';
 }
+
+/**
+ * The address the lock links for the APK of `version`: the APK's address
+ * (`VITE_ANDROID_URL`) with the version in its query. The file usually keeps
+ * its name from release to release, and a cache on the way (a CDN in front of
+ * the download, many of which keep APK files by default, or the phone's
+ * browser) would otherwise hand out the APK of the release before: it installs
+ * as the version the app has already, which stays locked. Anything but an
+ * http(s) address, and a lock that knows no version, keep the address as it is.
+ */
+export function downloadLink(base: string, version: string | null): string {
+  if (!base || !version) return base;
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    return base;
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return base;
+  url.searchParams.set('v', version);
+  return url.href;
+}

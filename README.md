@@ -584,12 +584,15 @@ most once a minute) and every 15 minutes while it is open. The request carries n
 your server sees the device's address and the WebView's user agent. The server answers it with
 `Access-Control-Allow-Origin: *` (that one file only; the app's page is `https://localhost`), so the ready-made image
 needs nothing more. When the server's version is newer than the app's, a full page locks the app with
-**Download the update**, which opens `VITE_ANDROID_URL` in the browser; reminders it has scheduled keep firing. As in
+**Download the update**, which opens `VITE_ANDROID_URL?v=X.Y.Z` (the server's version) in the browser; reminders it
+has scheduled keep firing. As in
 the browser, it waits with a small notice while something is open or being typed, for at most 10 minutes. Without
 a download address the app does not lock, as it would have nothing to offer.
 
 Put the new APK at `VITE_ANDROID_URL` **before** you update the server: from that moment every copy that asks is
-locked until it installs what is at that address. If your server pulls `ghcr.io/sysoppl/calendar-ce:latest`, pin
+locked until it installs what is at that address. The version in the query keeps a CDN or the phone's browser from
+handing out a copy of the APK of the release before that it kept; check that `VITE_ANDROID_URL?v=X.Y.Z` downloads
+the new file (`sha256sum`) before you update the server. If your server pulls `ghcr.io/sysoppl/calendar-ce:latest`, pin
 the image to the version of your APK instead (see [Updating](#updating)). Both addresses must be `https://`: the
 WebView reads no plain-HTTP answer from the app's page, and an APK should not travel unencrypted.
 
