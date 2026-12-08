@@ -2,7 +2,7 @@
   "about": [
     "Known-answer tests of the post-quantum primitives the sharing protocol uses, read by src/lib/crypto/kat.test.ts. Hexadecimal throughout.",
     "ML-DSA-65: from NIST ACVP-Server, gen-val/json-files/ML-DSA-keyGen-FIPS204, ML-DSA-sigGen-FIPS204 and ML-DSA-sigVer-FIPS204 (internalProjection.json, vsId 42, retrieved 2026-12-03). keyGen: every case of test group 2 (ML-DSA-65), with the keys replaced by their SHA-256. sigGen: cases of group 3 (deterministic) and group 15 (hedged, \"rnd\" given), external interface, pure, with the signature replaced by its SHA-256. sigVer: cases of group 3, external interface, pure, one or two of each kind. The cases with longer messages were left out only to keep the file small.",
-    "X-Wing: the three test vectors of draft-connolly-cfrg-xwing-kem (Appendix C; the same in drafts 06 to 10): GenerateKeyPairDerand(seed) gives pk; EncapsulateDerand(pk, eseed) gives (ss, ct); Decapsulate(ct, seed) gives ss."
+    "X-Wing: the three test vectors of draft-connolly-cfrg-xwing-kem (Appendix C; the same in drafts 06 to 11, the latest checked on 2026-12-04): GenerateKeyPairDerand(seed) gives pk; EncapsulateDerand(pk, eseed) gives (ss, ct); Decapsulate(ct, seed) gives ss."
   ],
   "mlDsa65": {
     "keyGen": [

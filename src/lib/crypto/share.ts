@@ -681,6 +681,8 @@ export async function openGrant(member: ShareIdentity, text: string, place: Gran
   const signature = bytesOf(grant.sig, SIGNATURE_LENGTH, 'signature of the grant');
   if (grant.c !== place.calendarId || grant.o !== place.ownerId || grant.m !== place.memberId) throw authError('The grant is for another calendar or person');
   if (ownerCard.userId !== place.ownerId) throw authError('The card is not the owner\'s');
+  // The signature first: no ciphertext reaches the decapsulation (plain JavaScript, not constant-time) unless the
+  // owner signed it, so nobody else can have it run on ciphertexts of their choosing (share-order.test.ts).
   await verifySignature(ownerCard, grantMessage(place, cipherText, grant.w), signature, 'grant');
 
   const { xwing } = await load();
