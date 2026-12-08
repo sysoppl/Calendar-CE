@@ -10,7 +10,7 @@ import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import { useData } from '@/store/data';
 
-const update = vi.hoisted(() => ({ updateNow: vi.fn(async () => {}) }));
+const update = vi.hoisted(() => ({ updateNow: vi.fn(async () => {}), goBackFirst: vi.fn() }));
 vi.mock('@/lib/appUpdate', async (original) => ({ ...(await original<typeof import('@/lib/appUpdate')>()), ...update }));
 
 const { useAppUpdate, INITIAL_APP_UPDATE } = await import('@/lib/appUpdate');
@@ -35,6 +35,7 @@ afterEach(() => {
   root = null;
   document.body.innerHTML = '';
   update.updateNow.mockReset();
+  update.goBackFirst.mockReset();
   useUi.setState({ eventEditor: null, settings: null });
 });
 
@@ -105,6 +106,30 @@ describe('the app lock', () => {
     draw(h(AppUpdateLock, { downloadUrl: '' }));
     expect(lock()).toBeNull();
     expect(isModalOpen()).toBe(false);
+  });
+
+  it('offers the way back to what it came over, once, and gives the focus back to where it was', () => {
+    useAppUpdate.setState({ channel: 'web', locked: false, latest: '1.16.1' });
+    draw(h('div', null, h(Modal, { open: true, onClose: () => {}, title: 'Editor', children: h('input', { 'aria-label': 'Title' }) }), h(AppUpdateLock)));
+    const field = document.querySelector<HTMLInputElement>('input[aria-label="Title"]')!;
+    field.focus();
+    expect(document.activeElement).toBe(field);
+    act(() => useAppUpdate.setState({ locked: true }));
+    // Over nothing it could go back to: no such offer.
+    expect(lock()!.querySelector('[data-update-back]')).toBeNull();
+    act(() => useAppUpdate.setState({ canGoBack: true }));
+    const back = lock()!.querySelector<HTMLButtonElement>('[data-update-back]')!;
+    expect(back.textContent).toBe('Go back and save first');
+    expect(lock()!.textContent).toContain('You can go back to it for up to 5 minutes');
+    act(() => back.click());
+    expect(update.goBackFirst).toHaveBeenCalledOnce();
+    // Not while the page is being loaded again.
+    act(() => useAppUpdate.setState({ busy: true }));
+    expect(lock()!.querySelector('[data-update-back]')).toBeNull();
+    // The controller lets the lock go: the focus is back in the field, with what was typed.
+    act(() => useAppUpdate.setState({ locked: false, busy: false, canGoBack: false, waiting: true }));
+    expect(lock()).toBeNull();
+    expect(document.activeElement).toBe(field);
   });
 
   it('wins over every dialog: they are out of reach, Escape and Back close nothing', () => {

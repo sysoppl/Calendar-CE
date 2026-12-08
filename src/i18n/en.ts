@@ -40,6 +40,8 @@ export const en = {
   'app.update.reloading': 'Loading the new version…',
   'app.update.download': 'Download the update',
   'app.update.waiting': 'A new version of Calendar CE is ready. The app updates once you save or close what is open.',
+  'app.update.openUnder': 'Something you were working on is still open under this screen. You can go back to it for up to 5 minutes to save or close it, and the update follows.',
+  'app.update.back': 'Go back and save first',
 
   // Header / navigation
   'nav.today': 'Today',

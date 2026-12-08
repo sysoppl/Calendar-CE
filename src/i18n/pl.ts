@@ -34,6 +34,8 @@ export const pl: Record<MessageKey, string> = {
   'app.update.reloading': 'Wczytywanie nowej wersji…',
   'app.update.download': 'Pobierz aktualizację',
   'app.update.waiting': 'Dostępna jest nowa wersja Kalendarza CE. Aplikacja zaktualizuje się po zapisaniu lub zamknięciu tego, co jest teraz otwarte.',
+  'app.update.openUnder': 'Pod tym ekranem jest wciąż otwarte coś, nad czym pracujesz. Możesz do tego wrócić na maksymalnie 5 minut, żeby to zapisać lub zamknąć, a potem nastąpi aktualizacja.',
+  'app.update.back': 'Najpierw wróć i zapisz',
 
   'nav.today': 'Dziś',
   'nav.previous': 'Poprzedni',

@@ -96,3 +96,8 @@ export function startAppUpdate(options: { safeToReload: () => boolean; watchSafe
 export function updateNow(): Promise<void> {
   return running?.update() ?? Promise.resolve();
 }
+
+/** The lock's way back to what is open under it (offered once, for 5 minutes). */
+export function goBackFirst(): void {
+  running?.goBack();
+}

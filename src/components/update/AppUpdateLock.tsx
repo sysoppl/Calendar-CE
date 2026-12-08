@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { CircleArrowUp, Download, RefreshCw } from 'lucide-react';
 import { useT } from '@/i18n';
-import { ANDROID_UPDATE, downloadLink, updateNow, useAppUpdate } from '@/lib/appUpdate';
+import { ANDROID_UPDATE, downloadLink, goBackFirst, updateNow, useAppUpdate } from '@/lib/appUpdate';
 import { Button } from '@/components/ui/Button';
 import { setAppLock, trapTab } from '@/components/ui/Modal';
 import { TOUCH_AREA } from '@/components/ui/touch';
@@ -14,7 +14,10 @@ const LINK = 'bg-primary text-primary-contrast hover:bg-primary-hover mt-6 inlin
  * on top of every screen and dialog, for the device's calendars as much as
  * for CalDAV ones. It cannot be put away (no close, no Escape, no back
  * button, no way out but the update) and keeps the focus; what is open under
- * it stays as it was. One button per channel: the browser loads the new
+ * it stays as it was. Only when it came over something open (the wait for a
+ * safe moment was over) it offers, once, to go back to that for 5 minutes, so
+ * that what was typed can be saved; the focus then goes back where it was.
+ * One button per channel: the browser loads the new
  * version, the Android app built with a server links the download of the
  * new APK (VITE_ANDROID_URL, with the new version in its query). Nothing the
  * server answered is shown: only this copy's own version, as text, and the
@@ -49,13 +52,15 @@ function Waiting() {
 
 function Lock({ downloadUrl }: { downloadUrl: string }) {
   const t = useT();
-  const { channel, busy, latest } = useAppUpdate();
+  const { channel, busy, latest, canGoBack } = useAppUpdate();
   const root = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     const el = root.current;
     if (!el) return;
+    // Where the focus was (a field of an editor): it goes back there when the lock goes without a reload.
+    const before = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     setAppLock(el);
     heading.current?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -70,6 +75,7 @@ function Lock({ downloadUrl }: { downloadUrl: string }) {
     return () => {
       window.removeEventListener('keydown', onKey, true);
       setAppLock(null);
+      if (before?.isConnected) before.focus({ preventScroll: true });
     };
   }, []);
 
@@ -103,6 +109,14 @@ function Lock({ downloadUrl }: { downloadUrl: string }) {
           </p>
           <p className="text-text-weak mt-3 text-[0.8125rem]">{t('app.update.version', { version: __APP_VERSION__ })}</p>
           {action}
+          {canGoBack && !busy && (
+            <>
+              <p className="text-text-weak mt-5 text-[0.8125rem]">{t('app.update.openUnder')}</p>
+              <Button variant="outline" className="mt-2 w-full" data-update-back onClick={goBackFirst}>
+                {t('app.update.back')}
+              </Button>
+            </>
+          )}
         </section>
       </main>
     </div>,

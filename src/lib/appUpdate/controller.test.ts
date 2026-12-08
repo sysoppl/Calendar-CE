@@ -288,6 +288,55 @@ describe('the browser', () => {
     expect(r.watching()).toBe(false);
   });
 
+  it('offers, once, to go back to what the lock came over, and loads as soon as that is saved or closed', async () => {
+    expect(APP_UPDATE_TIMING.backMs).toBe(5 * 60_000);
+    const r = start('web', { answer: { version: '1.16.1' } });
+    r.safe.current = false;
+    await settle();
+    await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.graceMs);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, canGoBack: true });
+    r.controller.goBack();
+    // Back to the editor, with the notice.
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true, canGoBack: false });
+    expect(r.watching()).toBe(true);
+    // Typing on: still the notice.
+    r.changed();
+    await settle();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true });
+    // Saved and closed: the lock, and the new version.
+    r.safe.current = true;
+    r.changed();
+    await settle();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, canGoBack: false });
+    expect(r.reload).toHaveBeenCalledOnce();
+  });
+
+  it('brings the lock back when the way back is over, without offering it again', async () => {
+    const r = start('web', { answer: { version: '1.16.1' } });
+    r.safe.current = false;
+    await settle();
+    await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.graceMs);
+    r.controller.goBack();
+    await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.backMs - 1000);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true });
+    // A periodic ask meanwhile changes nothing.
+    await r.controller.check();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, waiting: false, canGoBack: false });
+    r.controller.goBack();
+    expect(useAppUpdate.getState().locked).toBe(true);
+    expect(r.reload).not.toHaveBeenCalled();
+  });
+
+  it('offers no way back from a lock over nothing open', async () => {
+    const r = start('web', { answer: { version: '1.16.1' }, session: memorySession({ [RELOAD_MARK_KEY]: '1.16.1' }) });
+    await settle();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, canGoBack: false });
+    r.controller.goBack();
+    expect(useAppUpdate.getState().locked).toBe(true);
+  });
+
   it('forgets the wait when the server goes back to this version', async () => {
     const r = start('web', { answer: { version: '1.16.1' } });
     r.safe.current = false;
@@ -401,6 +450,23 @@ describe('the Android app built with a server', () => {
     r.answer.current = { version: '1.16.0' };
     await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.intervalMs);
     expect(useAppUpdate.getState().locked).toBe(false);
+  });
+
+  it('offers the way back over what is open too, and locks again once that is closed', async () => {
+    const r = start('android', { answer: { version: '1.16.1' } });
+    r.safe.current = false;
+    await settle();
+    await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.graceMs);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, canGoBack: true });
+    r.controller.goBack();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: true });
+    r.safe.current = true;
+    r.changed();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, waiting: false, canGoBack: false });
+    // Nothing is watched or timed any more: the lock stays as it is.
+    await vi.advanceTimersByTimeAsync(APP_UPDATE_TIMING.backMs);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, canGoBack: false });
   });
 
   it('waits for what is open before it locks, as the browser does', async () => {

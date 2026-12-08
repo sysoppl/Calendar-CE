@@ -26,6 +26,8 @@ const messages: Record<MessageKey, string> = {
   'app.update.reloading': 'Carregando a nova versão…',
   'app.update.download': 'Baixar a atualização',
   'app.update.waiting': 'Há uma nova versão do Calendário CE. O app será atualizado assim que você salvar ou fechar o que está aberto.',
+  'app.update.openUnder': 'O que você estava fazendo continua aberto embaixo desta tela. Você pode voltar por até 5 minutos para salvar ou fechar, e depois vem a atualização.',
+  'app.update.back': 'Voltar e salvar primeiro',
   'nav.today': 'Hoje',
   'nav.previous': 'Anterior',
   'nav.next': 'Próximo',

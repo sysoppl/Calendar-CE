@@ -21,6 +21,10 @@
 // anyway after `graceMs` (10 minutes) of waiting: covered by the lock, what
 // is open stays as it was and work under way goes on; only the lock's
 // button loads the page again, and it does so by itself once that is safe.
+// A lock that came over something open offers, once, to go back to it for
+// `backMs` (5 minutes, `goBack`): the notice again, so that what was typed
+// can be saved or closed, then the update as soon as that is done, or the
+// lock again, without that offer, when the time is up.
 // Right before it loads the page (by itself or from the button) it waits for
 // writes under way to land (`workDone`), at most `workWaitMs`.
 // Reminders the Android app has scheduled keep firing; only the screen is locked.
@@ -41,6 +45,8 @@ export interface AppUpdateState {
   latest: string | null;
   /** The page is being loaded again. */
   busy: boolean;
+  /** The lock came over something open (the grace time was over): it offers to go back to it, once (`goBack`). */
+  canGoBack: boolean;
 }
 
 export const INITIAL_APP_UPDATE: Readonly<AppUpdateState> = Object.freeze({
@@ -49,6 +55,7 @@ export const INITIAL_APP_UPDATE: Readonly<AppUpdateState> = Object.freeze({
   waiting: false,
   latest: null,
   busy: false,
+  canGoBack: false,
 });
 
 export const useAppUpdate = create<AppUpdateState>(() => ({ ...INITIAL_APP_UPDATE }));
@@ -97,6 +104,8 @@ export interface AppUpdateEnvironment {
   workWaitMs?: number;
   /** How long a newer version waits for a safe moment before it locks anyway (ms). */
   graceMs?: number;
+  /** How long the way back from a lock over something open lasts before the lock comes again (ms). */
+  backMs?: number;
 }
 
 /**
@@ -105,13 +114,15 @@ export interface AppUpdateEnvironment {
  * must not be cut off, before the lock comes anyway (README, "Newest version
  * only").
  */
-export const APP_UPDATE_TIMING = Object.freeze({ gapMs: 60_000, intervalMs: 15 * 60_000, settleMs: 1500, graceMs: 10 * 60_000, workWaitMs: 30_000 });
+export const APP_UPDATE_TIMING = Object.freeze({ gapMs: 60_000, intervalMs: 15 * 60_000, settleMs: 1500, graceMs: 10 * 60_000, workWaitMs: 30_000, backMs: 5 * 60_000 });
 
 export interface AppUpdateController {
   /** Asks now (one ask at a time; the one under way is returned). */
   check(): Promise<void>;
   /** The lock's button in the browser: loads the new version. */
   update(): Promise<void>;
+  /** The lock's way back to what is open under it (`canGoBack`): unlocked for `backMs`, once. */
+  goBack(): void;
   stop(): void;
 }
 
@@ -123,10 +134,11 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
   const settleMs = env.settleMs ?? APP_UPDATE_TIMING.settleMs;
   const graceMs = env.graceMs ?? APP_UPDATE_TIMING.graceMs;
   const workWaitMs = env.workWaitMs ?? APP_UPDATE_TIMING.workWaitMs;
+  const backMs = env.backMs ?? APP_UPDATE_TIMING.backMs;
   /** Waits for writes under way (bounded); without a `workDone` it does not wait. */
   const workDone = () => env.workDone?.(workWaitMs).catch(() => {}) ?? Promise.resolve();
   useAppUpdate.setState({ ...INITIAL_APP_UPDATE, channel }, true);
-  if (channel === 'none') return { check: async () => {}, update: async () => {}, stop() {} };
+  if (channel === 'none') return { check: async () => {}, update: async () => {}, goBack() {}, stop() {} };
 
   let stopped = false;
   let checking: Promise<void> | null = null;
@@ -136,6 +148,11 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
   /** The newer version has waited `graceMs` for a safe moment: it locks now, safe or not. */
   let graceOver = false;
   let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The way back from the lock was taken for this newer version (it is offered once). */
+  let backUsed = false;
+  /** Within that way back: the notice instead of the lock while something is open, until `backTimer`. */
+  let goingBack = false;
+  let backTimer: ReturnType<typeof setTimeout> | undefined;
   let unwatch: (() => void) | null = null;
   /** Only patches that change something are set (the watch sees every keystroke). */
   const set = (patch: Partial<AppUpdateState>) => {
@@ -160,7 +177,15 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
     graceOver = false;
     clearTimeout(graceTimer);
     graceTimer = undefined;
+    endGoingBack();
+    backUsed = false;
     unwatchSafety();
+  }
+
+  function endGoingBack(): void {
+    goingBack = false;
+    clearTimeout(backTimer);
+    backTimer = undefined;
   }
 
   /** Not locked yet, and something is open or under way: the notice, and a lock at the latest when the grace time is over. */
@@ -182,15 +207,19 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
     if (stopped || known === null || state().busy) return;
     const safe = env.safeToReload();
     const latest = known;
-    if (!state().locked && !safe && !graceOver) return wait(latest);
+    if (!state().locked && !safe && (!graceOver || goingBack)) return wait(latest);
+    // Safe again (saved, closed): the way back has done its work.
+    endGoingBack();
+    // Over something open (the grace time is over): the lock offers the way back to it, once.
+    const canGoBack = !safe && !backUsed;
     if (channel === 'android') {
       // Nothing more to wait for: the lock links the download.
       unwatchSafety();
-      return set({ locked: true, waiting: false, latest });
+      return set({ locked: true, waiting: false, latest, canGoBack });
     }
     // The browser.
     const decision = safe ? webDecision({ latest, mark: readReloadMark(env.session), safe, canMark: env.session !== null }) : 'lock';
-    set({ locked: true, waiting: false, latest, busy: decision === 'reload' });
+    set({ locked: true, waiting: false, latest, busy: decision === 'reload', canGoBack });
     if (decision !== 'reload') {
       // Locked while something is open: it loads by itself once that is safe. Locked for another reason: the button.
       if (safe) unwatchSafety();
@@ -265,6 +294,22 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
     if (!stopped) env.reload();
   }
 
+  function goBack(): void {
+    const now = state();
+    if (stopped || !now.locked || now.busy || !now.canGoBack || backUsed) return;
+    backUsed = true;
+    goingBack = true;
+    backTimer = setTimeout(() => {
+      // The time is up: the lock again, without the way back, saved or not.
+      goingBack = false;
+      backTimer = undefined;
+      void settle();
+    }, backMs);
+    set({ locked: false, waiting: true, canGoBack: false });
+    // The moment it is safe (saved, closed), the update follows.
+    watch();
+  }
+
   const unlisten = env.listen(() => {
     if (Date.now() - lastAsked >= gapMs) void check();
   });
@@ -274,6 +319,7 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
   return {
     check,
     update,
+    goBack,
     stop() {
       stopped = true;
       unlisten();

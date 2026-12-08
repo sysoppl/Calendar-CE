@@ -26,6 +26,8 @@ const messages: Record<MessageKey, string> = {
   'app.update.reloading': 'Načítání nové verze…',
   'app.update.download': 'Stáhnout aktualizaci',
   'app.update.waiting': 'Vyšla nová verze Kalendáře CE. Aplikace se aktualizuje, jakmile uložíte nebo zavřete to, co máte otevřené.',
+  'app.update.openUnder': 'Pod touto obrazovkou je stále otevřené to, na čem jste pracovali. Můžete se k tomu na nejvýše 5 minut vrátit, abyste to uložili nebo zavřeli, a potom proběhne aktualizace.',
+  'app.update.back': 'Nejdřív se vrátit a uložit',
   'nav.today': 'Dnes',
   'nav.previous': 'Předchozí',
   'nav.next': 'Další',

@@ -391,20 +391,21 @@ tag. Every image carries its version and the commit it was built from (`org.open
 The build writes `version.json` (`{"version":"1.16.0"}`) into the bundle; the server sends it with
 `Cache-Control: no-store`, and the service worker never answers it from a cache. The app asks its own server for it
 when it starts, when its window gets the focus or the connection comes back (at most once a minute) and every 15
-minutes, without cookies, referrer or redirects, and reads nothing from the answer but a plain `x.y.z` version.
-Once that version is newer than its own, a full page covers the whole app until it is updated: it cannot be put away,
-and the dialogs under it stay as they were. It never covers what is being typed: while something is open that could
-hold unsaved input (a dialog, editor, Settings or search, text typed into a field), a change is on its way (to a
-CalDAV server or into the device's storage) or a CalDAV sync runs, a small notice says that the app updates once that is saved or closed, and the full page comes the moment it is (after 10
-minutes of waiting it comes anyway, over what is open, which stays as it was). The page then loads the new version by
-itself, once per version and tab and only with nothing open; otherwise, or when that load still brought the old
-version, **Load the new version** waits for a change on its way to land (at most 30 seconds), asks the server once
-more and, if it still has the newer version, clears the app's
-cached shell and loads it from the server. Offline, or with the server out of reach, the button keeps that cached
-copy and only loads the page again, so the app still starts; if the server went back to this version meanwhile, the
-lock lifts instead. Calendars, tasks and settings stay as they are. An answer that is missing or not a version
-changes nothing, so a device that is offline keeps working, and a well-formed answer that is not newer (a rolled-back
-release) lifts the lock again. The Android app follows your server only when it is built for it
+minutes, without cookies, referrer or redirects, and reads nothing from the answer but a plain `x.y.z` version. Once
+that version is newer than its own, a full page covers the whole app until it is updated: it cannot be put away, and
+the dialogs under it stay as they were. It never covers what is being typed: while something is open that could hold
+unsaved input (a dialog, editor, Settings or search, text typed into a field), a change is on its way (to a CalDAV
+server or into the device's storage) or a CalDAV sync runs, a small notice says that the app updates once that is
+saved or closed, and the full page comes the moment it is (after 10 minutes of waiting it comes anyway, over what is
+open, which stays as it was, and offers once **Go back and save first**: 5 more minutes to save or close it, then the
+update follows, or the full page comes back). The page then loads the new version by itself, once per version and tab
+and only with nothing open; otherwise, or when that load still brought the old version, **Load the new version** waits
+for a change on its way to land (at most 30 seconds), asks the server once more and, if it still has the newer
+version, clears the app's cached shell and loads it from the server. Offline, or with the server out of reach, the
+button keeps that cached copy and only loads the page again, so the app still starts; if the server went back to this
+version meanwhile, the lock lifts instead. Calendars, tasks and settings stay as they are. An answer that is missing
+or not a version changes nothing, so a device that is offline keeps working, and a well-formed answer that is not
+newer (a rolled-back release) lifts the lock again. The Android app follows your server only when it is built for it
 ([Android app](#android-app)).
 
 ### Without Compose
