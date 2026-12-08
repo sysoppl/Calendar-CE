@@ -27,7 +27,7 @@ import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
 import { argon2id } from 'hash-wasm';
 import { describe, expect, it } from 'vitest';
 import { fromBase64, fromHex, toBase64, toHex, utf8 } from './encoding';
-import { CryptoError, open, paddedLength, seal, sealWithSalt, type Context, type CryptoErrorCode, type Kind } from './envelope';
+import { CryptoError, envelopeScheme, open, paddedLength, seal, sealWithSalt, type Context, type CryptoErrorCode, type Kind } from './envelope';
 import { deriveLogin, deriveRecovery } from './kdf';
 import { exportReminderKey, importAccountKeys, objectRowLabel, profileRowLabel, rowId, SETTINGS_ROW_LABEL } from './keys';
 import {
@@ -1014,6 +1014,16 @@ describe.skipIf(WRITE)('vectors.json', () => {
     const digestRow = vectors.envelopes.find((v) => v.context.scope === 'sharedReminders')!;
     expect(JSON.parse(Buffer.from(digestRow.plaintext, 'base64').toString('utf8'))).toEqual({ m: s.signatures[2].content, a: OWNER, s: s.signatures[2].signature });
     expect(digestRow.key).toBe(s.calendar.keys[2].reminderKey);
+  });
+
+  it('reads the header of every vector as open does: the envelopes and key wraps of 1.0.0 on are of a known scheme', () => {
+    for (const v of vectors.envelopes) expect(envelopeScheme(v.envelope, v.keyGen ?? 0), v.name).toBe('known');
+    // Exactly the rejects open reports as of another version are unknown; malformed only where the header is not there.
+    for (const v of vectors.rejects) {
+      const scheme = envelopeScheme(v.envelope, v.keyGen ?? 0);
+      expect(scheme === 'unknown', v.name).toBe(v.error === 'version');
+      if (scheme === 'malformed') expect(v.error, v.name).toBe('format');
+    }
   });
 
   it('derives the login vectors', { timeout: 60_000 }, async () => {
