@@ -485,7 +485,9 @@ Ready-made examples are in [`deploy/`](deploy). Both forward to `127.0.0.1:8787`
 service) listens:
 
 - [`Caddyfile`](deploy/Caddyfile): automatic HTTPS
-- [`nginx.conf`](deploy/nginx.conf): with a Let's Encrypt certificate
+- [`nginx.conf`](deploy/nginx.conf): with a Let's Encrypt certificate. It offers the post-quantum key exchange
+  X25519MLKEM768 first, which needs nginx built against OpenSSL 3.5 or newer (`nginx -V`); the file has the line to use
+  with an older one
 
 Replace `calendar.example.com` with your own domain, and set `VITE_APP_URL=https://your.domain` and
 `CALENDAR_TRUST_PROXY=1` for the app. Both examples allow the DAV proxy's request size (10 MiB) and time (90 s), keep
