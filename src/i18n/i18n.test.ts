@@ -66,6 +66,11 @@ describe('i18n', () => {
     expect(Object.keys(en).filter((key) => !used(key))).toEqual([]);
   });
 
+  it('words every text without long dashes, in English and Polish', () => {
+    const dashed = [en, pl].flatMap((dict) => Object.entries(dict).filter(([, text]) => /[\u2013\u2014]/.test(text)));
+    expect(dashed.map(([key]) => key)).toEqual([]);
+  });
+
   it('has the same placeholders in every translation', () => {
     for (const key of Object.keys(en) as (keyof typeof en)[]) {
       const vars = (s: string) => (s.match(/\{\w+\}/g) ?? []).sort().join();
