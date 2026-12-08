@@ -223,8 +223,12 @@ own signing keys. A reader checks its form, the key sizes, that it names the per
 halves). That proves that whoever made the card holds the secret keys. It does not prove that the keys belong to the
 person: the service passes cards on, and could pass on one of its own. Two things stand against that.
 
-- **The first card seen is remembered.** An app notes the `cardId` of the first card it sees for a person, in the
-  account's own end-to-end encrypted settings, so every device of the account knows it. If the service later presents
+- **The first card the account acts on is remembered.** An app notes a person's `cardId` in the account's own
+  end-to-end encrypted settings when the account first acts on that card: when it accepts that person's invitation (the
+  owner's card), or when the owner confirms that person or compares their safety number (a member's card). A card the
+  service merely lists, with an invitation or for somebody who accepted one, is compared with what is noted but never
+  noted itself, and nothing is ever noted under the account's own id. Every device of the account that has read the
+  settings knows the card (see [Known limits](#known-limits) for a device that hasn't). If the service later presents
   a different card for that person, the app reports "keys changed": it hands nothing over to that person, and takes
   nothing new from such an owner, until the two have compared the safety number again.
 - **The safety number.** It is Signal's numeric fingerprint, computed over both cards. Per person, with `key` = the
@@ -259,7 +263,8 @@ written before are **not** encrypted again; they stay readable under their old g
 A grant carries the calendar keys to one member. Only the owner's app makes one, and only for a card it has
 remembered. It encapsulates a fresh secret to the member's X-Wing key, seals the list of keys under that secret in an
 envelope of kind 6 that is bound to the calendar and the member, and signs the whole with both of the owner's signing
-keys. The list always holds generation 0 and the newest 63 others, 64 at most. The owner also makes a grant addressed
+keys. The list always holds generation 0 and the newest 63 others, 64 at most (what that means after many key changes
+is under [Known limits](#known-limits)). The owner also makes a grant addressed
 to itself, which is how the owner's other devices get the keys. Its list is sealed under a key derived from the
 secret and the account's own key (`kw` above), so it opens only with that key: no grant made by anybody else, even
 with both of the owner's signatures forged, ever adds a key to the owner's own calendar.
@@ -307,15 +312,18 @@ the largest roster some 204 000 characters. A value they write carries the key (
 A reader checks the owner's signature (both halves) with the owner's remembered card; on the owner's own devices, for
 a calendar of their own, it checks the tag with the account's own key as well. Then it checks that the roster is for
 this calendar and this owner, and refuses one whose version is lower than the highest it has seen for that calendar
-and owner.
+and owner. A roster that names the owner among `members` or `former` is refused, however it is signed: the owner's
+values verify with the owner's card alone.
 That highest version is kept in the account's encrypted settings, per calendar and owner, so the service can't hand
 out an old roster again to a device of an account that has seen a newer one, and a roster of anybody else can't raise
 the number the real owner's rosters must pass.
 
-A writer who leaves, is removed or becomes a viewer moves to `former` with the new generation, so that what they
-wrote before still counts. A viewer never does. A former writer who is made a writer again leaves `former`; a later
-removal or demotion gives them a new entry with its own generation. A former writer keeps the Ed25519 key and the
-`pqHash` in the roster, so what they wrote before still verifies.
+A writer who leaves, is removed or becomes a viewer moves to `former` with the new generation, so that what they wrote
+before still counts. A viewer never does, and a former writer made a viewer keeps the entry of then. A former writer
+who is made a writer again leaves `former`, whether by a change of role or by a new invitation the owner confirms with
+the right to edit; a later removal or demotion gives them a new entry with its own generation, so that what they wrote
+in between still counts. Invited again as a viewer, they keep their entry. A former writer keeps the Ed25519 key and
+the `pqHash` in the roster, so what they wrote before still verifies.
 
 ### Author signatures and what a reader accepts
 
@@ -390,7 +398,11 @@ The service stores and delivers; these rules decide what a device does with what
 - **A share counts only if this account made or accepted it.** Before an app creates a shared calendar or accepts an
   invitation, it notes that in the account's end-to-end encrypted settings, with the calendar, the owner and the
   owner's card. A calendar the service lists without such a note is ignored and reported. While the notes can't be
-  read, nothing new is accepted.
+  read, nothing new is accepted. A device takes the service's word that the notes don't exist only while it holds
+  none itself and the service lists nothing that only this account can have started (a calendar it made, a
+  membership, an invitation it accepted); once it lists such a thing, the notes are read again and, still missing,
+  count as unreadable. A device that never held the notes can't tell withheld notes from none while the service also
+  hides all of that (see [Known limits](#known-limits)).
 - **A calendar id belongs to one owner for good.** The owner a calendar is known with on the account (it made it, or
   accepted it from that owner first) is the only one: an invitation of anybody else for that id is not offered and
   not accepted, and a listing that names another owner for it never replaces what the device holds. If the service
@@ -403,15 +415,16 @@ The service stores and delivers; these rules decide what a device does with what
 - **Nobody gets the keys before the owner confirms them.** Which account accepted an invitation, and its card, are the
   service's word. The owner's app shows the person who accepted (by the address the owner typed, with the name the
   service gives marked as the service's word, and the safety number to compare) and makes a grant only once the owner
-  confirms exactly that person with exactly the card shown at that moment. The confirmation is kept in the owner's
-  encrypted settings, with the invitation and as the owner's last word on that person in that calendar, bound to the
-  person and the card, so every device of the owner honours it and the service can't make one up or move it to another
-  person, card or calendar; if the card differs when the grant is made, nothing is handed over. The one exception: a
-  person whose safety number the owner compared, with that very card, under the very address the invitation went to, and
-  on whom the owner's last word in this calendar is not a removal. Anybody else, such as a person compared under another
-  address or one the owner removed before, waits for the owner's confirmation, and the app says why. A hand-over under
-  the exception is noted as the owner's confirmation too, with the card, before any key goes out, and only a device
-  anchored to the calendar (below) makes one.
+  confirms exactly that person with exactly the card shown at that moment, and only then remembers that card. The
+  owner's own account is never such a person: an invitation the service answers with it is not shown or confirmed. The
+  confirmation is kept in the owner's encrypted settings, with the invitation and as the owner's last word on that
+  person in that calendar, bound to the person and the card, so every device of the owner honours it and the service
+  can't make one up or move it to another person, card or calendar; if the card differs when the grant is made,
+  nothing is handed over. The one exception: a person whose safety number the owner compared, with that very card,
+  under the very address the invitation went to, and on whom the owner's last word in this calendar is not a removal.
+  Anybody else, such as a person compared under another address or one the owner removed before, waits for the owner's
+  confirmation, and the app says why. A hand-over under the exception is noted as the owner's confirmation too, with
+  the card, before any key goes out, and only a device anchored to the calendar (below) makes one.
 - **One rule for every grant.** The owner's encrypted settings keep the owner's last word on each person in each
   calendar: confirmed, with a card, or taken out. The owner's app makes a grant that opens for a person, those of a new
   generation included, only when that last word is a confirmation and the card is exactly the one confirmed then or one
@@ -422,9 +435,10 @@ The service stores and delivers; these rules decide what a device does with what
   stands until the owner confirms them again, and a removal still waiting for its new generation stays waiting. Of two
   words written on two devices that hadn't seen each other's, the removal wins, so a confirmation never undoes a removal
   it didn't know of. A confirmation doesn't expire: it is kept as long as the calendar exists. Nothing the service shows
-  (a roster, a card, a member's state) and no signature is enough: a member listed in a roster is never remembered on
-  first sight, only a person who accepted one of the owner's invitations is. So a service that could forge every
-  signature of the owner still gets no key out of the owner's app.
+  (a roster, a card, a member's state) and no signature is enough: nobody is remembered on the service's listing
+  alone (a person who accepted one of the owner's invitations is remembered when the owner confirms them, a member
+  listed in a roster never on its word). So a service that could forge every signature of the owner still gets no
+  key out of the owner's app.
 - **The owner's app builds the member list from what it verified and from the owner's own decisions.** A new roster
   starts from the last roster the app verified. A person joins only through an invitation the owner made and the
   owner's confirmation, with the role the owner chose; a role changes only when the owner changes it. What the
@@ -445,9 +459,9 @@ The service stores and delivers; these rules decide what a device does with what
   never undoes a removal it saw.
 - **A device writes only with the newest generation it has seen** in a verified roster or grant. The highest
   generation seen is kept with the highest roster version, per calendar and owner, in the account's encrypted
-  settings, so every device of the account knows it. If a device doesn't hold that key yet, the calendar is read-only
-  on it until the grant arrives. While a removal the owner made has no new generation yet, the owner's devices don't
-  write to the calendar at all.
+  settings, so every device of the account knows it once it has read them. If a device doesn't hold that key yet, the
+  calendar is read-only on it until the grant arrives. While a removal the owner made has no new generation yet, the
+  owner's devices don't write to the calendar at all.
 - **A device never takes an item at an older generation than it accepted it at.** An older copy handed out again is
   refused.
 
@@ -527,20 +541,32 @@ Sharing adds these:
   old items. What bounds this is what was seen before: the highest roster version and generation the account has seen
   for that calendar and owner, and the generation at which the device accepted each item. A device that was never
   shown anything newer can't tell.
-- **A device of the owner's that never saw the newer state can be shown older settings.** The owner's encrypted settings
-  about sharing are a value the service keeps, and nothing the service can't roll back on its own says how new they are.
-  A device that holds them keeps what it saw: its copy is merged with every copy it reads, and a removal is never undone
-  by an older word. But a device that never saw the newer state (a new device of the owner's, or one whose stored data
-  is gone) can be shown a consistent older one: settings, roster and the owner's own grant from before somebody was
-  removed. Such a device can't tell. It takes that roster and shows the removed person as a member. By itself it makes
-  no new generation and hands nobody a key, because it isn't anchored to the calendar, but two things stay open. What it
-  writes to the calendar is sealed with the generation of that roster, which the removed person holds, so they can read
-  it if the service gives it to them. And once the owner acts on that calendar on that device (invites, confirms,
-  changes a role or removes somebody there), the device is anchored and builds on the older state, so a person the owner
-  removed on another device could be handed the keys of a new generation again. Closing this needs state the service
-  can't roll back on its own (the owner's devices vouching for each other's latest settings, say), which the format
-  doesn't have yet. Until then, comparing the people shown on a new device with another device before acting there
-  avoids it.
+- **A new device can be shown older settings, or none.** An account's encrypted settings about sharing are a value the
+  service keeps, and nothing the service can't roll back on its own says how new they are, or that they exist. A
+  device that holds them keeps what it saw: its copy is merged with every copy it reads, and a removal is never undone
+  by an older word. But a device that never saw the newer state (a new device of any account, the owner's or a
+  member's, or one whose stored data is gone) knows only what the copy it is shown says: the remembered cards, the
+  invitations accepted, the highest roster versions and generations. Shown no settings at all, while the service also
+  hides every calendar the account made or is in (were one listed, the missing settings would not be believed), the
+  device looks like one of an account that never shared: an invitation from a person the account knows, with a card of
+  the service's own, is shown there without "keys changed", and accepting it remembers that card. Only comparing the
+  safety number before accepting shows it. Shown older settings, a member's new device takes older rosters and grants
+  as far as those settings allow, and writes with the generation they give, which a person removed since may hold. For
+  the owner, a new device can be shown a consistent older state: settings, roster and the owner's own grant from
+  before somebody was removed. Such a device can't tell. It takes that roster and shows the removed person as a
+  member. By itself it makes no new generation and hands nobody a key, because it isn't anchored to the calendar, but
+  two things stay open. What it writes to the calendar is sealed with the generation of that roster, which the removed
+  person holds, so they can read it if the service gives it to them. And once the owner acts on that calendar on that
+  device (invites, confirms, changes a role or removes somebody there), the device is anchored and builds on the older
+  state, so a person the owner removed on another device could be handed the keys of a new generation again. Closing
+  this needs state the service can't roll back on its own (the owner's devices vouching for each other's latest
+  settings, say), which the format doesn't have yet. Until then, comparing the people shown on a new device with
+  another device before acting there avoids it, and on any account, so does comparing the safety number before
+  accepting an invitation.
+- **An invitation the service stops listing is noted as over, also on a device that never held the calendar.** So a
+  service that hides a membership from a member's new device ends it in the settings for every device of that account;
+  the calendar is then not taken there either, until the owner invites the person again. A calendar the account made is
+  noted as gone only by the device that deleted it, or by one that held it.
 - **The post-quantum halves come from a library that only its author has reviewed, and that isn't constant-time.**
   X25519 and Ed25519 come from `@noble/curves`, and SHA-512 from `@noble/hashes`, both audited independently.
   ML-KEM-768, the X-Wing combiner and ML-DSA-65 come from `@noble/post-quantum`, which so far has been reviewed only by
@@ -560,8 +586,10 @@ Sharing adds these:
     crafted values with the same hash could make the other count in its place. A second preimage, much more than a
     collision, would give more: a card with other keys but the same `cardId` would pass the remembered card, the
     owner's confirmation and the safety number, and a member's ML-DSA key could be swapped for another with the hash
-    the roster names, leaving only Ed25519 for that member's values. A break of SHA-256 as a keyed function would
-    break the envelopes of all data, private as well as shared.
+    the roster names, leaving only Ed25519 for that member's values. So the binding of an author signature to the
+    value is as strong as SHA-256's resistance to collisions, about 128 bits against classical attackers; the
+    composite ML-DSA signatures of RFC 10073 hash the message with SHA-512 instead, which this format doesn't do. A
+    break of SHA-256 as a keyed function would break the envelopes of all data, private as well as shared.
 - **Breaking two together.** The elliptic curves and ML-KEM-768: the grants the service keeps open, so whoever holds
   them reads every shared calendar. The elliptic curves and ML-DSA-65 (both halves of every signature): the attacker
   can sign in anybody's name. The owner's devices still take no roster and no key of their own calendar that the
@@ -575,6 +603,14 @@ Sharing adds these:
   doesn't help there: nothing has to be swapped.
 - **A roster keeps only the newest 50 former writers.** When one more joins them, the oldest entry is dropped, and
   what that person wrote is no longer accepted until somebody who may edit saves it again.
+- **A grant carries only the newest 64 generations.** It holds generation 0 and the newest 63 others, and items are
+  never encrypted again with a newer key: only an item that is saved again is. After more than 63 key changes of a
+  calendar (every removal, every writer made a viewer and every new generation after somebody left makes one), a device
+  that gets its keys from a grant only from then on (a new device, one whose stored data is gone, a member who joins)
+  holds no key of the oldest generations but 0, and an item last written with one of them can't be opened there.
+  Devices that held those keys before keep them, and saving such an item again encrypts it with the current
+  generation. Closing this needs the keys of every generation handed on, or old items encrypted again before their
+  generation leaves the grant, which the format doesn't have yet.
 - **A writer can change or delete any item of the calendar.** That is what the right to edit means; there is no
   history of items.
 - **A card can't be replaced.** An account's sharing identity lasts as long as its account key, which isn't rotated.
