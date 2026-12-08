@@ -67,25 +67,31 @@ public final class CertificateBlocklist {
 
     private static volatile Tls tls;
 
-    /** The SSL socket factory and trust manager every client of the app uses. */
+    /** The SSL socket factory, trust manager and retry without ML-KEM every client of the app uses. */
     private static final class Tls {
         final javax.net.ssl.SSLSocketFactory factory;
         final Guard trustManager;
+        /** Null with the platform's TLS, which offers no ML-KEM to retry without. */
+        final ClassicalRetry retry;
 
-        Tls(javax.net.ssl.SSLSocketFactory factory, Guard trustManager) {
+        Tls(javax.net.ssl.SSLSocketFactory factory, Guard trustManager, ClassicalRetry retry) {
             this.factory = factory;
             this.trustManager = trustManager;
+            this.retry = retry;
         }
     }
 
     /**
      * {@code builder} with the platform's trust manager wrapped in a
-     * {@link Guard}, over the TLS library {@link TlsProvider} chose. One SSL
-     * context serves every client, as OkHttp's own default would.
+     * {@link Guard}, over the TLS library {@link TlsProvider} chose, with its
+     * retry without ML-KEM ({@link ClassicalRetry}). One SSL context serves
+     * every client, as OkHttp's own default would.
      */
     public static OkHttpClient.Builder guard(OkHttpClient.Builder builder) {
         Tls current = tls();
-        return builder.sslSocketFactory(current.factory, current.trustManager);
+        builder.sslSocketFactory(current.factory, current.trustManager);
+        if (current.retry != null) builder.addInterceptor(current.retry).eventListenerFactory(current.retry);
+        return builder;
     }
 
     private static Tls tls() {
@@ -95,7 +101,8 @@ public final class CertificateBlocklist {
             if (tls != null) return tls;
             try {
                 Guard guard = new Guard(platformTrustManager(), BLOCKED_SPKI_SHA256);
-                tls = new Tls(TlsProvider.socketFactory(guard), guard);
+                TlsProvider.Choice choice = TlsProvider.choice(guard);
+                tls = new Tls(choice.factory, guard, choice.retry);
                 return tls;
             } catch (GeneralSecurityException e) {
                 // Every Android and every JVM has a default TLS context and trust manager.

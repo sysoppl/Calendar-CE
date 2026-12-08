@@ -17,7 +17,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyFactory;
 import java.security.KeyStore;
@@ -32,7 +34,11 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
@@ -86,7 +92,11 @@ public class TlsProviderTest {
         TlsProvider.Choice choice = TlsProvider.choose(new HostAware(), TlsProvider::conscrypt);
         assertTrue(choice.bundled);
         assertNull(choice.fallbackReason);
-        assertTrue(Conscrypt.isConscrypt(choice.factory));
+        assertNotNull(choice.retry);
+        assertTrue(Conscrypt.isConscrypt(((ClassicalRetry.Factory) choice.factory).bundled()));
+        try (SSLSocket socket = (SSLSocket) choice.factory.createSocket()) {
+            assertTrue(Conscrypt.isConscrypt(socket));
+        }
     }
 
     @Test
@@ -109,6 +119,7 @@ public class TlsProviderTest {
             });
             assertFalse(String.valueOf(failure), choice.bundled);
             assertNotNull(choice.factory);
+            assertNull(choice.retry);
             assertFalse(Conscrypt.isConscrypt(choice.factory));
             try (SSLSocket socket = (SSLSocket) choice.factory.createSocket()) {
                 assertFalse(Conscrypt.isConscrypt(socket));
@@ -141,13 +152,17 @@ public class TlsProviderTest {
         OkHttpClient client = CertificateBlocklist.guard(new OkHttpClient.Builder()).build();
         assertTrue(bundled(client));
         assertTrue(CertificateBlocklistTest.guarded(client));
+        // With the retry without ML-KEM, which needs both its parts.
+        assertTrue(client.eventListenerFactory() instanceof ClassicalRetry);
+        assertTrue(client.interceptors().contains((ClassicalRetry) client.eventListenerFactory()));
         // The guard's own trust manager is the one the bundled library checks with.
         assertSame(client.sslSocketFactory(), CertificateBlocklist.guard(new OkHttpClient.Builder()).build().sslSocketFactory());
     }
 
     /** For the tests of the clients themselves. */
     public static boolean bundled(OkHttpClient client) {
-        return Conscrypt.isConscrypt(client.sslSocketFactory());
+        return client.sslSocketFactory() instanceof ClassicalRetry.Factory
+            && Conscrypt.isConscrypt(((ClassicalRetry.Factory) client.sslSocketFactory()).bundled());
     }
 
     // ------------------------------------------------------------ real handshakes, on the loopback interface
@@ -199,6 +214,31 @@ public class TlsProviderTest {
         }
         // Refused before the platform was asked.
         assertEquals(Collections.emptyList(), platform.calls);
+    }
+
+    @Test(timeout = 20000)
+    public void aServerThatNeverAnswersTheHandshakeTimesOutLikeBefore() throws Exception {
+        // A TCP server that takes the connection and never says a word: the bundled library waits for
+        // its answer no longer than the client's read timeout, as the platform's did, so a sync or a
+        // reminder refresh is never held by a dead server.
+        try (ServerSocket silent = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            CertificateBlocklist.Guard guard = new CertificateBlocklist.Guard(new HostAware(), CertificateBlocklist.BLOCKED_SPKI_SHA256);
+            TlsProvider.Choice choice = TlsProvider.choose(guard, TlsProvider::conscrypt);
+            assertTrue(choice.bundled);
+            OkHttpClient client = new OkHttpClient.Builder()
+                .sslSocketFactory(choice.factory, guard)
+                .dns(host -> Collections.singletonList(InetAddress.getLoopbackAddress()))
+                .readTimeout(1, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(false)
+                .build();
+            long start = System.nanoTime();
+            try (Response response = client.newCall(new Request.Builder().url("https://localhost:" + silent.getLocalPort() + "/").build()).execute()) {
+                fail("answered " + response.code());
+            } catch (SocketTimeoutException expected) {
+                long seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - start);
+                assertTrue(seconds + " s", seconds < 10);
+            }
+        }
     }
 
     // ------------------------------------------------------------ opt-in: public servers
@@ -321,6 +361,10 @@ public class TlsProviderTest {
      */
     static final class TestServer implements AutoCloseable {
         final AtomicReference<String> group = new AtomicReference<>();
+        /** Requests read to their end. */
+        final AtomicInteger requests = new AtomicInteger();
+        /** Reset the connection after reading a request, instead of answering. */
+        volatile boolean resetAfterRequest;
         private final SSLServerSocket socket;
         private final Thread thread;
 
@@ -331,21 +375,32 @@ public class TlsProviderTest {
         TestServer(String[] groups, X509Certificate[] chain) throws Exception {
             SSLContext context = SSLContext.getInstance("TLS", TlsProvider.conscrypt());
             context.init(new KeyManager[] { new OneKey(key(SERVER_KEY), chain) }, new TrustManager[] { new HostAware() }, null);
-            socket = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(0, 1, InetAddress.getLoopbackAddress());
+            socket = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(0, 8, InetAddress.getLoopbackAddress());
             thread = new Thread(() -> {
-                try (SSLSocket client = (SSLSocket) socket.accept()) {
-                    if (groups != null) Conscrypt.setNamedGroups(client, groups);
-                    client.startHandshake();
-                    group.set(Conscrypt.getGroupName(client));
-                    InputStream in = client.getInputStream();
-                    int matched = 0;
-                    byte[] end = "\r\n\r\n".getBytes(StandardCharsets.US_ASCII);
-                    for (int b; matched < end.length && (b = in.read()) != -1; ) matched = b == end[matched] ? matched + 1 : (b == end[0] ? 1 : 0);
-                    OutputStream out = client.getOutputStream();
-                    out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".getBytes(StandardCharsets.US_ASCII));
-                    out.flush();
-                } catch (IOException ignored) {
-                    // The client refused the handshake, or the test is over.
+                while (!socket.isClosed()) {
+                    try (SSLSocket client = (SSLSocket) socket.accept()) {
+                        if (groups != null) Conscrypt.setNamedGroups(client, groups);
+                        client.startHandshake();
+                        group.set(Conscrypt.getGroupName(client));
+                        InputStream in = client.getInputStream();
+                        StringBuilder head = new StringBuilder();
+                        for (int b; head.indexOf("\r\n\r\n") < 0 && (b = in.read()) != -1; ) head.append((char) b);
+                        if (head.indexOf("\r\n\r\n") < 0) continue;
+                        Matcher length = Pattern.compile("(?i)content-length: *(\\d+)").matcher(head);
+                        for (int n = length.find() ? Integer.parseInt(length.group(1)) : 0; n > 0 && in.read() != -1; n--) {
+                            // The body, read so that closing does not reset the connection.
+                        }
+                        requests.incrementAndGet();
+                        if (resetAfterRequest) {
+                            client.setSoLinger(true, 0);
+                            continue;
+                        }
+                        OutputStream out = client.getOutputStream();
+                        out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".getBytes(StandardCharsets.US_ASCII));
+                        out.flush();
+                    } catch (IOException ignored) {
+                        // The client refused the handshake, or the test is over.
+                    }
                 }
             });
             thread.setDaemon(true);

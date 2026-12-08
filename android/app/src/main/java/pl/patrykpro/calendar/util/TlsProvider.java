@@ -42,6 +42,11 @@ import org.conscrypt.Conscrypt;
  * up), the platform's TLS is used, as before this class existed; reminders and
  * sync never wait on it. The fallback is logged with the error's class name
  * only.
+ *
+ * A server that breaks off the handshake when offered the hybrid group (the
+ * first message is about 1.5 KB with it, and some servers and middleboxes
+ * cannot take that) gets one more try with the classical groups only, unless
+ * the Network Security Config forbids plain HTTP for it ({@link ClassicalRetry}).
  */
 public final class TlsProvider {
     private TlsProvider() {}
@@ -62,23 +67,26 @@ public final class TlsProvider {
         final boolean bundled;
         /** Why the bundled library is not used (an exception's class name), or null. */
         final String fallbackReason;
+        /** The retry without ML-KEM, to be added to each client; null with the platform's TLS. */
+        final ClassicalRetry retry;
 
-        Choice(SSLSocketFactory factory, boolean bundled, String fallbackReason) {
+        Choice(SSLSocketFactory factory, boolean bundled, String fallbackReason, ClassicalRetry retry) {
             this.factory = factory;
             this.bundled = bundled;
             this.fallbackReason = fallbackReason;
+            this.retry = retry;
         }
     }
 
     /**
-     * A socket factory whose connections check the server with
+     * The TLS of the app's clients, whose connections check the server with
      * {@code trustManager}: the bundled library's when it loads, the
      * platform's otherwise.
      */
-    static SSLSocketFactory socketFactory(X509TrustManager trustManager) throws GeneralSecurityException {
+    static Choice choice(X509TrustManager trustManager) throws GeneralSecurityException {
         Choice choice = choose(trustManager, TlsProvider::conscrypt);
         if (!choice.bundled) Log.w(TAG, "Bundled TLS library unavailable, using the platform's: " + choice.fallbackReason);
-        return choice.factory;
+        return choice;
     }
 
     /** The bundled provider. In a method of its own, so a missing class is an error of this call only. */
@@ -93,6 +101,11 @@ public final class TlsProvider {
      * Android and every JVM has a default TLS context).
      */
     static Choice choose(X509TrustManager trustManager, Callable<Provider> bundled) throws GeneralSecurityException {
+        return choose(trustManager, bundled, new ClassicalRetry(ClassicalRetry::cleartextForbidden, message -> Log.w(TAG, message)));
+    }
+
+    /** As above, with the retry without ML-KEM given (the tests). */
+    static Choice choose(X509TrustManager trustManager, Callable<Provider> bundled, ClassicalRetry retry) throws GeneralSecurityException {
         TrustManager[] trust = { trustManager };
         String reason;
         try {
@@ -101,7 +114,7 @@ public final class TlsProvider {
             context.init(null, trust, null);
             SSLSocketFactory factory = context.getSocketFactory();
             Conscrypt.setNamedGroups(factory, NAMED_GROUPS);
-            return new Choice(factory, true, null);
+            return new Choice(retry.wrap(factory), true, null, retry);
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable e) {
@@ -111,6 +124,6 @@ public final class TlsProvider {
         }
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(null, trust, null);
-        return new Choice(context.getSocketFactory(), false, reason);
+        return new Choice(context.getSocketFactory(), false, reason, null);
     }
 }

@@ -555,6 +555,16 @@ blocklist still decide whom to trust. Conscrypt isn't installed as a security pr
 it, and the web app inside the WebView keeps the system WebView's TLS. If the library can't load on a phone, these
 connections use the phone's TLS as before. Its native code makes the APK larger: about 2 to 3 MB per processor type.
 
+The hybrid key share makes the first TLS message about 1.5 KB instead of about 0.3 KB, and some servers and
+middleboxes can't take that: they reset the connection or answer with an alert ([tldr.fail](https://tldr.fail)). So
+when a handshake that offered ML-KEM breaks off that way, before anything of the request was sent, the request goes
+once more with X25519, P-256 and P-384 only, and that server keeps the classical groups until the app restarts. A
+change is never sent twice, and certificate errors, timeouts and a server that can't be reached are no reason for the
+second try. Someone on the path can force it by breaking off the first handshake, and so get the classical key
+exchange every connection had before the bundled library. Hosts for which `network_security_config.xml` forbids
+plain HTTP never get the second try; this edition's config allows plain HTTP everywhere (CalDAV servers on a LAN), so
+every server can get it.
+
 ### Keeping your Android build up to date
 
 By default the Android app never asks anyone whether a newer version is out: not GitHub, not the hosted edition,
