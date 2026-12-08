@@ -653,6 +653,18 @@ also use it in other editions of Calendar CE, such as the hosted one, and keeps 
 
 Please don't report security issues in public issues. See [SECURITY.md](SECURITY.md).
 
+**What the protection rests on.** At rest, the self-hosted edition encrypts your CalDAV passwords: they're sealed with
+AES-256-GCM under a device key that can't be exported (Web Crypto in the browser, the Android Keystore in the app).
+Nothing stored depends on RSA or elliptic curves, so a break of either, by a quantum computer or otherwise, opens
+nothing that's stored. Backup files aren't encrypted.
+
+Everything else is transport: Basic authentication over TLS to your CalDAV server and to your own reverse proxy. What a
+recording of that traffic is worth later depends on the key exchange those servers agree on. The example
+[`nginx.conf`](deploy/nginx.conf) offers the hybrid post-quantum group X25519MLKEM768 first (it needs nginx built
+against OpenSSL 3.5 or newer), Caddy offers it by default in current versions, and the app's Node server (Node 24,
+OpenSSL 3.5) offers it to CalDAV servers that support it. Certificates are classical everywhere today, as no public
+certificate authority issues post-quantum ones yet.
+
 ## License
 
 Copyright © 2026 [patryk.pro](https://patryk.pro).

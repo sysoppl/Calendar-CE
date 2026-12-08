@@ -615,6 +615,43 @@ Sharing adds these:
   history of items.
 - **A card can't be replaced.** An account's sharing identity lasts as long as its account key, which isn't rotated.
 
+## If a primitive stops holding
+
+What each protection rests on, and what a break would open.
+
+- **Stored data rests on symmetric primitives only.** Everything the cloud stores, and the wraps of the account key,
+  are protected by the four algorithms in [Primitives](#primitives): Argon2id, HKDF-SHA-256, HMAC-SHA-256 and
+  AES-256-GCM. No RSA and no elliptic curve takes part in encrypting anything stored, nor in the keys that wrap the
+  account key. Shared calendars use X25519 and Ed25519 only together with ML-KEM-768 and ML-DSA-65 (X-Wing for the
+  grants, both halves for every signature), so both of a pair would have to fall. A break of RSA or of elliptic
+  curves, by a quantum computer or otherwise, opens no stored calendar, and neither does a copy of the ciphertext
+  taken today and kept for that day.
+- **Quantum search.** Against Grover-style search the 256-bit keys keep about 128 bits. The Secret Key has 130 random
+  bits: nominally about 65 bits of quantum search, each step a full Argon2id run at 64 MiB, and of use only together
+  with the password. The Recovery Key has 260 bits.
+- **Recorded traffic gives access, not plaintext.** The password, the Secret Key, the Recovery Key and the data keys
+  never cross the network. `authKey`, the recovery `proof` and session values do. Recorded and decrypted later, they
+  give access to the account and its ciphertext and could be used to delete it or to replace its recovery `verifier`,
+  not to read calendars: `authKey` and the `KEK` are separate HKDF branches of `root`. One caveat: a captured
+  `authKey` lets someone who later also gets the Secret Key (from a device or a printed Recovery Kit) test password
+  guesses offline.
+- **Key exchange.** The hosted edition negotiates the hybrid key exchange X25519MLKEM768 (TLS 1.3) with clients that
+  offer it. Current browsers and Android's system WebView do, and so do the Android app's own connections, the ones
+  made outside the WebView (through the bundled Conscrypt, in both editions); iOS does from version 26.
+- **Certificates and app updates are classical.** Certificates are ECDSA or RSA everywhere today, as no public
+  certificate authority issues post-quantum ones yet. Someone able to forge them could impersonate the service at
+  connection time and, on the web, serve a changed app: the first limit under [Known limits](#known-limits). App
+  updates rest on classical signatures too: the store's signing and Android's package signature.
+- **A symmetric break has no second layer behind it.** AES-256-GCM is the only cipher. The envelope header carries a
+  version and a suite byte, so a second suite can be introduced, and apps after 1.15.2 recognise key material of a
+  suite they don't know and answer "update required" instead of "wrong password". The rest isn't built: the account key
+  isn't rotated and stored data isn't re-encrypted, and copies of old ciphertext, such as backups, would stay
+  readable under the old suite. The format is ready for a second suite; the migration to one is not.
+- **CalDAV accounts aren't end-to-end encrypted,** in either edition. Passwords and events go to the CalDAV server
+  over TLS, so they depend on that server's TLS.
+- **Sharing:** what a break of one or two of its primitives would open is listed under
+  [Known limits](#known-limits), with the rest of its limits.
+
 ## Check it yourself
 
 ```sh
