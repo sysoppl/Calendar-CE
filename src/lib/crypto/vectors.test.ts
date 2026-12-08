@@ -551,10 +551,8 @@ async function generateSharing(ownerDataKey: string, ics: string, digestJson: st
     o: OWNER,
     n: 4,
     g: 2,
-    members: [
-      { u: OWNER, r: 'w', s: identities[0].sigPublic, q: identities[0].pqHash, k: identities[0].cardId },
-      { u: MEMBER, r: 'w', s: identities[1].sigPublic, q: identities[1].pqHash, k: identities[1].cardId },
-    ],
+    // The owner signs as the owner (the card), never as a member of their own calendar.
+    members: [{ u: MEMBER, r: 'w', s: identities[1].sigPublic, q: identities[1].pqHash, k: identities[1].cardId }],
     former: [{ u: FORMER, s: refEdPublic(fixed('sig seed: former member')).toString('base64'), q: createHash('sha256').update(refPqPublic(fixed('ML-DSA seed: former member'))).digest('hex'), g: 1 }],
     at: 1767600000000,
   };

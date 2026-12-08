@@ -589,7 +589,7 @@ describe('rosters', () => {
     o: OWNER,
     n: 3,
     g: 1,
-    members: [entry(owner.card, 'w'), entry(member.card, 'r')],
+    members: [entry(member.card, 'r')],
     // The stranger wrote until they were removed when generation 1 began.
     former: [{ u: STRANGER, s: toBase64(stranger.card.sigPublic), q: stranger.card.pqHash, g: 1 }],
     at: 1767600000000,
@@ -653,12 +653,22 @@ describe('rosters', () => {
     expect(await codeOf(readRoster(JSON.stringify({ ...JSON.parse(text), x: 1 }), expectation))).toBe('format');
     const tooMany = Array.from({ length: 21 }, (_, i) => ({ ...entry(member.card, 'r'), u: `user${i}` }));
     expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: tooMany }))).toBe('format');
-    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [roster.members[1], roster.members[1]] }))).toBe('format');
-    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [{ ...roster.members[1], r: 'x' as 'r' }] }))).toBe('format');
-    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [{ ...roster.members[1], s: 'AAAA' }] }))).toBe('format');
-    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [{ ...roster.members[1], q: 'abc' }] }))).toBe('format');
-    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [{ ...roster.members[1], k: 'abc' }] }))).toBe('format');
+    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [roster.members[0], roster.members[0]] }))).toBe('format');
+    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [{ ...roster.members[0], r: 'x' as 'r' }] }))).toBe('format');
+    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [{ ...roster.members[0], s: 'AAAA' }] }))).toBe('format');
+    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [{ ...roster.members[0], q: 'abc' }] }))).toBe('format');
+    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [{ ...roster.members[0], k: 'abc' }] }))).toBe('format');
     expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, former: [{ ...roster.former[0], q: 'ABC' }] }))).toBe('format');
+    // The owner is never a member or a former member of their own calendar, whatever keys the entry names.
+    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [...roster.members, entry(owner.card, 'w')] }))).toBe('format');
+    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, members: [...roster.members, entry(stranger.card, 'w'), { ...entry(stranger.card, 'w'), u: OWNER }] }))).toBe('format');
+    expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, former: [...roster.former, { ...roster.former[0], u: OWNER }] }))).toBe('format');
+    // Nor taken so from somebody who signs as the owner by hand (the signatures hold; the body does not).
+    const ownerAsMember = JSON.stringify({ v: 2, ...roster, members: [...roster.members, { ...entry(stranger.card, 'w'), u: OWNER }] });
+    const ownerAsMemberMessage = concat(utf8('cal/v1/share/roster'), fieldOf(utf8(PROJECT)), Uint8Array.of(0, 0, utf8(ownerAsMember).length >>> 8, utf8(ownerAsMember).length & 0xff), utf8(ownerAsMember));
+    const handMade = JSON.stringify({ b: ownerAsMember, sig: toBase64(await handSign(owner.identity, ownerAsMemberMessage)), own: toBase64(createHmac('sha256', fromHex(derive(owner.identity.ownKey, 'cal/v1/share/own-roster'))).update(ownerAsMemberMessage).digest()) });
+    expect(await codeOf(readRoster(handMade, expectation))).toBe('format');
+    expect(await codeOf(readRoster(handMade, { ...expectation, ownKey: owner.identity.ownKey }))).toBe('format');
     expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, n: -1 }))).toBe('format');
     expect(await codeOf(makeRoster(owner.identity, PROJECT, { ...roster, former: Array.from({ length: 51 }, () => roster.former[0]) }))).toBe('format');
     // The form of before (version 1, no ML-DSA key) is read nowhere.
@@ -689,15 +699,19 @@ describe('rosters', () => {
 
   it('name whose signatures count for a value of a generation', () => {
     const at = (id: string, g: number) => authorKeys(roster, owner.card, id, g).map((k) => [toHex(k.sigPublic), k.pqPublic ? toHex(k.pqPublic) : k.pqHash]);
-    // The owner's keys whole, from the owner's card.
-    expect(at(OWNER, 5)).toContainEqual([toHex(owner.card.sigPublic), toHex(owner.card.pqPublic)]);
+    // The owner's keys whole, from the owner's card, and nothing else under the owner's id.
+    expect(at(OWNER, 5)).toEqual([[toHex(owner.card.sigPublic), toHex(owner.card.pqPublic)]]);
+    // Not even for a roster that came about without readRoster and names the owner with somebody else's keys.
+    const smuggled: Roster = { ...roster, members: [...roster.members, { ...entry(stranger.card, 'w'), u: OWNER }], former: [{ ...roster.former[0], u: OWNER, g: 9 }] };
+    expect(authorKeys(smuggled, owner.card, OWNER, 0).map((k) => toHex(k.sigPublic))).toEqual([toHex(owner.card.sigPublic)]);
+    expect(authorKeys(smuggled, stranger.card, OWNER, 0)).toEqual([]);
     // The member reads only.
     expect(at(MEMBER, 0)).toEqual([]);
     // The stranger's writes count up to generation 0, not from 1 on: the key, and the hash of the ML-DSA key.
     expect(at(STRANGER, 0)).toEqual([[toHex(stranger.card.sigPublic), stranger.card.pqHash]]);
     expect(at(STRANGER, 1)).toEqual([]);
     expect(at('nobody', 0)).toEqual([]);
-    const writer = { ...roster, members: [{ ...roster.members[1], r: 'w' as const }] };
+    const writer = { ...roster, members: [{ ...roster.members[0], r: 'w' as const }] };
     expect(authorKeys(writer, owner.card, MEMBER, 7).map((k) => [toHex(k.sigPublic), k.pqHash])).toEqual([[toHex(member.card.sigPublic), member.card.pqHash]]);
   });
 });

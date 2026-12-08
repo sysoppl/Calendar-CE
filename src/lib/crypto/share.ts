@@ -426,7 +426,8 @@ export async function makeCard(identity: ShareIdentity, projectId: string, userI
  * Reads a card and checks that it is whole, that it is `expectUserId`'s and
  * that it is signed by its own keys (both halves). That proves the card was
  * made by whoever holds the keys, not that these are the person's real keys:
- * only pinning the first card seen and the safety number do that.
+ * only pinning the first card the account acts on and the safety number do
+ * that.
  */
 export async function readCard(text: string, projectId: string, expectUserId: string): Promise<ShareCard> {
   checkId(projectId, 'project id');
@@ -785,6 +786,8 @@ function checkRoster(roster: Roster): Roster {
   const members = roster.members.map((entry): RosterMember => {
     const m = checkObject(entry, ['u', 'r', 's', 'q', 'k'], 'member of the roster', false);
     checkId(m.u, 'member id');
+    // The owner signs as the owner, with the owner's card: never as a member of their own calendar.
+    if (m.u === roster.o) throw formatError('The owner is listed as a member');
     if (seen.has(m.u)) throw formatError('A member is in the roster twice');
     seen.add(m.u);
     const role = m.r;
@@ -797,6 +800,7 @@ function checkRoster(roster: Roster): Roster {
   const former = roster.former.map((entry): RosterFormer => {
     const f = checkObject(entry, ['u', 's', 'q', 'g'], 'former member of the roster', false);
     checkId(f.u, 'former member id');
+    if (f.u === roster.o) throw formatError('The owner is listed as a former member');
     checkSigKey(f.s);
     checkHash(f.q, 'former member');
     if (!isGeneration(f.g)) throw formatError('A former member of the roster has no generation');
@@ -885,13 +889,15 @@ export interface SignerKeys {
 
 /**
  * The keys whose signature makes a value of generation `generation` by
- * `authorId` count: the owner's; a member's who may write; a former member's
- * whose writes stopped counting only after that generation. Empty when
- * nobody of that id may have written it.
+ * `authorId` count: the owner's (from the owner's card, and only from it); a
+ * member's who may write; a former member's whose writes stopped counting
+ * only after that generation. Empty when nobody of that id may have written
+ * it.
  */
 export function authorKeys(roster: Roster, ownerCard: ShareCard, authorId: string, generation: number): SignerKeys[] {
+  // The owner's values verify with the owner's card alone: an entry of the roster under the owner's id never adds keys.
+  if (authorId === roster.o) return ownerCard.userId === roster.o ? [{ sigPublic: ownerCard.sigPublic, pqPublic: ownerCard.pqPublic }] : [];
   const keys: SignerKeys[] = [];
-  if (authorId === roster.o && ownerCard.userId === roster.o) keys.push({ sigPublic: ownerCard.sigPublic, pqPublic: ownerCard.pqPublic });
   for (const m of roster.members) if (m.u === authorId && m.r === 'w') keys.push({ sigPublic: fromBase64(m.s), pqHash: m.q });
   for (const f of roster.former) if (f.u === authorId && f.g > generation) keys.push({ sigPublic: fromBase64(f.s), pqHash: f.q });
   return keys;
