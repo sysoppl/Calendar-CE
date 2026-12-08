@@ -401,7 +401,7 @@ function refRosterMessage(projectId: string, body: string): Buffer {
 
 function refItemMessage(what: SignedValue, place: SignedPlace, content: string): Buffer {
   const row = what === 'item' ? [refField(place.rowId!)] : [];
-  return Buffer.concat([Buffer.from(`cal/v1/share/${what}`), refField(place.projectId), refField(place.calendarId), ...row, refU32(place.generation), sha256Of(content)]);
+  return Buffer.concat([Buffer.from(`cal/v1/share/${what}`), refField(place.projectId), refField(place.calendarId), ...row, refField(place.authorId), refU32(place.generation), sha256Of(content)]);
 }
 
 function refCardId(kemPublic: Uint8Array, sigPublic: Uint8Array, pqPublic: Uint8Array): Buffer {
@@ -474,7 +474,7 @@ const ABOUT = [
   '"sharing.calendar": per generation g, dataKey = HKDF(ck, "cal/v1/share/data", 32), reminderKey = HKDF(ck, "cal/v1/share/reminders", 32); idsKey = HKDF(ck of generation 0, "cal/v1/share/ids", 32); rowIds as "rowIds" under that idsKey.',
   '"sharing.grant": (ct, sharedSecret) = X-Wing encapsulation to the member\'s kemPublic with the randomness "eseed"; w = the envelope (kind 6, key = "wrapKey", rowSalt, context {projectId, "share", calendarId, memberId}) of "plaintext"; "message" = "cal/v1/share/grant" || F(projectId) || F(calendarId) || F(ownerId) || F(memberId) || F(ct) || F(w); grant = JSON {"v","c","o","m","ct","w","sig"}, sig = Sig(owner, "message"). For a member wrapKey = sharedSecret; for the owner\'s grant to the owner ("sharing.ownGrant") wrapKey = HKDF(sharedSecret, "cal/v1/share/own-grant", 32) with salt = the owner\'s ownKey. The member opens it with its kemSeed (and the owner with its ownKey as well).',
   '"sharing.roster": text = JSON {"b":body,"sig":Sig(owner, "message"),"own":tag}, body = JSON of {"v":2} and "roster" in the order shown, "message" = "cal/v1/share/roster" || F(projectId) || u32(byte length of body) || body, tag = HMAC-SHA-256(HKDF(ownKey of the owner, "cal/v1/share/own-roster", 32), "message"). Members are named with sigPublic ("s") and pqHash ("q").',
-  '"sharing.signatures": "message" = "cal/v1/share/<what>" || F(projectId) || F(calendarId) || F(rowId) (for "item" only) || u32(generation) || SHA-256(content); "signature" = Sig(signer, "message"). A value written by anybody but the owner carries the signer\'s pqPublic ("q" of the shared object row), which counts only when its SHA-256 is the roster\'s "q" for that signer.',
+  '"sharing.signatures": "message" = "cal/v1/share/<what>" || F(projectId) || F(calendarId) || F(rowId) (for "item" only) || F(authorId) || u32(generation) || SHA-256(content), authorId being the value\'s "a" (the owner\'s for "meta"); "signature" = Sig(signer, "message"). A value written by anybody but the owner carries the signer\'s pqPublic ("q" of the shared object row), which counts only when its SHA-256 is the roster\'s "q" for that signer.',
 ];
 
 const MEMBER = '7a0b1c2d3e4f50617283';
@@ -574,9 +574,9 @@ async function generateSharing(ownerDataKey: string, ics: string, digestJson: st
     ],
   });
   const signed: { name: string; what: SignedValue; signer: ShareIdentity; signerId: string; place: SignedPlace; content: string }[] = [
-    { name: 'item: an event written by the member', what: 'item', signer: member, signerId: MEMBER, place: { projectId: PROJECT, calendarId: SHARED_CALENDAR, rowId: rowIds[0].rowId, generation: 2 }, content: ics },
-    { name: 'meta: the calendar\'s own row, written by the owner', what: 'meta', signer: owner, signerId: OWNER, place: { projectId: PROJECT, calendarId: SHARED_CALENDAR, generation: 2 }, content: meta },
-    { name: 'digest: the reminder digest, written by the owner', what: 'digest', signer: owner, signerId: OWNER, place: { projectId: PROJECT, calendarId: SHARED_CALENDAR, generation: 2 }, content: digestJson },
+    { name: 'item: an event written by the member', what: 'item', signer: member, signerId: MEMBER, place: { projectId: PROJECT, calendarId: SHARED_CALENDAR, rowId: rowIds[0].rowId, generation: 2, authorId: MEMBER }, content: ics },
+    { name: 'meta: the calendar\'s own row, written by the owner', what: 'meta', signer: owner, signerId: OWNER, place: { projectId: PROJECT, calendarId: SHARED_CALENDAR, generation: 2, authorId: OWNER }, content: meta },
+    { name: 'digest: the reminder digest, written by the owner', what: 'digest', signer: owner, signerId: OWNER, place: { projectId: PROJECT, calendarId: SHARED_CALENDAR, generation: 2, authorId: OWNER }, content: digestJson },
   ];
   const signatures: SignatureVector[] = [];
   for (const s of signed) {

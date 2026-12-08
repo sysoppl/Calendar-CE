@@ -58,7 +58,7 @@ describe('in a DOM environment', () => {
     expect(toHex(keys[0].k)).toBe(toHex(ck));
     const data = (await calendarKeys(keys[0].k)).data;
     expect(await openJson(data, 1, ctx, await sealJson(data, 1, ctx, { a: 1 }, 4), 4)).toEqual({ a: 1 });
-    const signed = { projectId: 'calendar', calendarId: place.calendarId, rowId: ctx.id, generation: 4 };
+    const signed = { projectId: 'calendar', calendarId: place.calendarId, rowId: ctx.id, generation: 4, authorId: 'member' };
     await verifyItem({ sigPublic: memberCard.sigPublic, pqHash: memberCard.pqHash }, 'item', signed, 'ICS', await signItem(member, 'item', signed, 'ICS'), signerKeyText(member));
   });
 

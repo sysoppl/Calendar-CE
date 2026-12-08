@@ -703,8 +703,8 @@ describe('rosters', () => {
 });
 
 describe('author signatures', () => {
-  const item: SignedPlace = { projectId: PROJECT, calendarId: CALENDAR, rowId: ROW, generation: 2 };
-  const meta: SignedPlace = { projectId: PROJECT, calendarId: CALENDAR, generation: 2 };
+  const item: SignedPlace = { projectId: PROJECT, calendarId: CALENDAR, rowId: ROW, generation: 2, authorId: MEMBER };
+  const meta: SignedPlace = { projectId: PROJECT, calendarId: CALENDAR, generation: 2, authorId: OWNER };
   const ics = 'BEGIN:VCALENDAR\r\nSUMMARY:Zażółć\r\nEND:VCALENDAR\r\n';
   const byHash = (card: ShareCard): SignerKeys => ({ sigPublic: card.sigPublic, pqHash: card.pqHash });
   const whole = (card: ShareCard): SignerKeys => ({ sigPublic: card.sigPublic, pqPublic: card.pqPublic });
@@ -725,6 +725,8 @@ describe('author signatures', () => {
       [byHash(member.card), 'item', { ...item, generation: 3 }, ics],
       [byHash(member.card), 'item', { ...item, calendarId: 'ffffffffffffffffffffffffffffffff' }, ics],
       [byHash(member.card), 'item', { ...item, projectId: 'calendar2' }, ics],
+      // Signed by the member as the member: it counts for no other author.
+      [byHash(member.card), 'item', { ...item, authorId: OWNER }, ics],
       [byHash(member.card), 'item', item, ics.replace('Zażółć', 'Zazolc')],
       [byHash(member.card), 'item', item, ''],
       // The member's Ed25519 key with somebody else's ML-DSA key.
@@ -752,8 +754,10 @@ describe('author signatures', () => {
     const forDigest = await signItem(owner.identity, 'digest', meta, '{"v":1}');
     await verifyItem(whole(owner.card), 'digest', meta, '{"v":1}', forDigest);
     expect(await codeOf(verifyItem(whole(owner.card), 'meta', meta, '{"v":1}', forDigest))).toBe('auth');
-    // An item needs its row, the other two must not name one.
+    // An item needs its row, the other two must not name one; every one names its author.
     expect(await codeOf(signItem(owner.identity, 'item', meta, ics))).toBe('format');
+    expect(await codeOf(signItem(owner.identity, 'meta', { ...meta, authorId: '' }, ics))).toBe('format');
+    expect(await codeOf(verifyItem(whole(owner.card), 'meta', { ...meta, authorId: undefined as unknown as string }, '{"name":"Praca"}', forMeta))).toBe('format');
     expect(await codeOf(signItem(owner.identity, 'meta', item, ics))).toBe('format');
     expect(await codeOf(signItem(owner.identity, 'other' as 'item', item, ics))).toBe('format');
   });

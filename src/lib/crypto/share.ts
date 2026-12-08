@@ -74,9 +74,12 @@
 // whoever wrote it, so that a member who may only read cannot forge one, not
 // even together with the server:
 //
-//   item     "cal/v1/share/item"   ‖ F(projectId) ‖ F(calendarId) ‖ F(rowId) ‖ u32(g) ‖ SHA-256(utf8(content))
-//   meta     "cal/v1/share/meta"   ‖ F(projectId) ‖ F(calendarId) ‖ u32(g) ‖ SHA-256(utf8(content))
-//   digest   "cal/v1/share/digest" ‖ F(projectId) ‖ F(calendarId) ‖ u32(g) ‖ SHA-256(utf8(content))
+//   item     "cal/v1/share/item"   ‖ F(projectId) ‖ F(calendarId) ‖ F(rowId) ‖ F(authorId) ‖ u32(g) ‖ SHA-256(utf8(content))
+//   meta     "cal/v1/share/meta"   ‖ F(projectId) ‖ F(calendarId) ‖ F(authorId) ‖ u32(g) ‖ SHA-256(utf8(content))
+//   digest   "cal/v1/share/digest" ‖ F(projectId) ‖ F(calendarId) ‖ F(authorId) ‖ u32(g) ‖ SHA-256(utf8(content))
+//
+// authorId is the `a` the value names (the owner's for meta): a signature is
+// bound to its author by what it signs, not only by the keys it verifies with.
 //
 // F(x) = byte length as u16 BE ‖ x, as in the envelope; u32 is big-endian;
 // text is UTF-8 and the labels stand in front without a length.
@@ -907,6 +910,8 @@ export interface SignedPlace {
   generation: number;
   /** The row id: for `item` only. */
   rowId?: string;
+  /** The author's user id, as the value names it (`a`; the owner's for `meta`). */
+  authorId: string;
 }
 
 async function itemMessage(what: SignedValue, place: SignedPlace, content: string): Promise<Bytes> {
@@ -922,7 +927,8 @@ async function itemMessage(what: SignedValue, place: SignedPlace, content: strin
   } else if (place.rowId !== undefined) {
     throw formatError('Only an item names its row');
   }
-  parts.push(u32(place.generation), await sha256(utf8(content)));
+  checkId(place.authorId, 'author id');
+  parts.push(field(place.authorId), u32(place.generation), await sha256(utf8(content)));
   return concat(...parts);
 }
 
