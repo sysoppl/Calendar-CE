@@ -394,11 +394,12 @@ when it starts, when its window gets the focus or the connection comes back (at 
 minutes, without cookies, referrer or redirects, and reads nothing from the answer but a plain `x.y.z` version.
 Once that version is newer than its own, a full page covers the whole app until it is updated: it cannot be put away,
 and the dialogs under it stay as they were. It never covers what is being typed: while something is open that could
-hold unsaved input (a dialog, editor, Settings or search, text typed into a field) or a CalDAV sync runs, a small
-notice says that the app updates once that is saved or closed, and the full page comes the moment it is (after 10
+hold unsaved input (a dialog, editor, Settings or search, text typed into a field), a change is on its way (to a
+CalDAV server or into the device's storage) or a CalDAV sync runs, a small notice says that the app updates once that is saved or closed, and the full page comes the moment it is (after 10
 minutes of waiting it comes anyway, over what is open, which stays as it was). The page then loads the new version by
 itself, once per version and tab and only with nothing open; otherwise, or when that load still brought the old
-version, **Load the new version** asks the server once more and, if it still has the newer version, clears the app's
+version, **Load the new version** waits for a change on its way to land (at most 30 seconds), asks the server once
+more and, if it still has the newer version, clears the app's
 cached shell and loads it from the server. Offline, or with the server out of reach, the button keeps that cached
 copy and only loads the page again, so the app still starts; if the server went back to this version meanwhile, the
 lock lifts instead. Calendars, tasks and settings stay as they are. An answer that is missing or not a version

@@ -62,7 +62,7 @@ let running: AppUpdateController | null = null;
  * The browser asks its own server; the Android app asks the server it was
  * built for, and nobody at all when it was built without one.
  */
-export function startAppUpdate(options: { safeToReload: () => boolean; watchSafety?: (changed: () => void) => () => void; enabled?: boolean; android?: AndroidUpdate }): () => void {
+export function startAppUpdate(options: { safeToReload: () => boolean; watchSafety?: (changed: () => void) => () => void; workDone?: (timeoutMs: number) => Promise<void>; enabled?: boolean; android?: AndroidUpdate }): () => void {
   if (!(options.enabled ?? import.meta.env.PROD)) return () => {};
   running?.stop();
   const android = options.android ?? ANDROID_UPDATE;
@@ -75,6 +75,7 @@ export function startAppUpdate(options: { safeToReload: () => boolean; watchSafe
     fetchAnswer: (url) => fetchVersionAnswer(url),
     safeToReload: options.safeToReload,
     watchSafety: options.watchSafety,
+    workDone: options.workDone,
     session: session(),
     reload: () => window.location.reload(),
     shell: {

@@ -1282,3 +1282,61 @@ describe('a change of a calendar that its server did not take', () => {
     expect(failures).toHaveLength(1);
   });
 });
+
+describe('writes under way, for the update check', () => {
+  it('counts a write from its start until the backend answered, and one the backend refused', async () => {
+    const { fake, state, BackendError, sync } = await boot();
+    const { usePendingWrites } = await import('./pendingWrites');
+    const count = () => usePendingWrites.getState().count;
+    fake.addCalendar('work');
+    const url = fake.seed('work', 'a', ics('a', 'Mine'));
+    await sync();
+    const held = gate();
+    fake.before = (call) => (call.startsWith('putObject') ? held.wait : undefined);
+    const writing = state().applyOps([{ type: 'update', url, etag: '"1"', data: ics('a', 'Mine edited') }]);
+    expect(count()).toBe(1);
+    held.open();
+    await writing;
+    expect(count()).toBe(0);
+    fake.before = async (call) => {
+      if (call.startsWith('putObject')) throw new BackendError('network', 'Offline');
+    };
+    const refused = state().applyOps([{ type: 'update', url, etag: '"2"', data: ics('a', 'Again') }]);
+    expect(count()).toBe(1);
+    await expect(refused).rejects.toMatchObject({ code: 'network' });
+    expect(count()).toBe(0);
+  });
+
+  it('counts a move as one write, never zero between its copy and its delete', async () => {
+    const { fake, state, calendar, titles, sync } = await boot();
+    const { usePendingWrites } = await import('./pendingWrites');
+    fake.addCalendar('a');
+    fake.addCalendar('b');
+    const url = fake.seed('a', 'x', ics('x', 'Moving'));
+    await sync();
+    const seen: number[] = [];
+    const stop = usePendingWrites.subscribe((s) => seen.push(s.count));
+    await state().moveObject(url, calendar('b').id, ics('x', 'Moved'), 'x');
+    stop();
+    expect(titles('b')).toEqual(['Moved']);
+    expect(seen.at(-1)).toBe(0);
+    expect(seen.indexOf(0)).toBe(seen.length - 1);
+  });
+
+  it('counts a calendar change on its way to the server, also one sent after it was made here', async () => {
+    const { fake, state, calendar, sync } = await boot();
+    const { usePendingWrites } = await import('./pendingWrites');
+    const count = () => usePendingWrites.getState().count;
+    fake.addCalendar('work');
+    await sync();
+    const held = gate();
+    fake.before = (call) => (call.startsWith('updateCalendar') ? held.wait : undefined);
+    state().setCalendarVisible(calendar('work').id, false);
+    expect(count()).toBe(1);
+    const renaming = state().updateCalendar(calendar('work').id, { name: 'Office' });
+    expect(count()).toBe(2);
+    held.open();
+    await renaming;
+    await vi.waitFor(() => expect(count()).toBe(0));
+  });
+});

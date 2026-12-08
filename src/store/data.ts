@@ -31,6 +31,7 @@ import { deleteObjects, deleteObjectsWithPrefix, loadObjects, saveObjects } from
 import { changeAccounts, tabIsCurrent } from '@/lib/tabs';
 import { randomCalendarColor } from '@/theme/themes';
 import { useApp } from './app';
+import { beginWrite, tracked } from './pendingWrites';
 import { useSettings } from './settings';
 
 export type { AccountKind };
@@ -896,6 +897,7 @@ export const useData = create<DataState>()(
         }
         if (!backend.remote) return;
         hold(patching, cal.id);
+        const written = beginWrite();
         void backend
           .updateCalendar(cal.remoteId, patch)
           .catch((err) => {
@@ -915,7 +917,10 @@ export const useData = create<DataState>()(
               },
             });
           })
-          .finally(() => release(patching, cal.id));
+          .finally(() => {
+            release(patching, cal.id);
+            written();
+          });
       };
 
       /**
@@ -1133,7 +1138,7 @@ export const useData = create<DataState>()(
           for (const c of before) if (c.visible !== (c.id === id)) pushCalendarPatch(c, { visible: c.id === id });
         },
 
-        updateCalendar: async (id, patch) => {
+        updateCalendar: tracked(async (id, patch) => {
           const cal = calendarById(id);
           if (!cal) return;
           const account = accountById(cal.accountId);
@@ -1145,9 +1150,9 @@ export const useData = create<DataState>()(
             lastEdit.set(id, ++editClock);
             release(editing, id);
           }
-        },
+        }),
 
-        createCalendar: async (accountId, input) => {
+        createCalendar: tracked(async (accountId, input) => {
           const account = accountById(accountId);
           if (!account) throw new Error(t('data.accountMissing'));
           const backend = backendFor(account);
@@ -1183,9 +1188,9 @@ export const useData = create<DataState>()(
             return { ...created, ...local };
           }
           return created;
-        },
+        }),
 
-        deleteCalendar: async (id) => {
+        deleteCalendar: tracked(async (id) => {
           const cal = calendarById(id);
           if (!cal) return;
           const account = accountById(cal.accountId);
@@ -1206,9 +1211,9 @@ export const useData = create<DataState>()(
           // Its own default notifications go with it.
           dropCalendarAlarms((calId) => calId === id);
           await deleteObjects(id);
-        },
+        }),
 
-        applyOps: async (ops) => {
+        applyOps: tracked(async (ops) => {
           const applied: Applied[] = [];
           try {
             for (const op of ops) applied.push(await applyOne(op));
@@ -1221,9 +1226,10 @@ export const useData = create<DataState>()(
             throw err;
           }
           return applied.map((a) => a.url);
-        },
+        }),
 
-        moveObject: async (url, targetCalendarId, data, uid) => {
+        // Counted as a whole: between its two writes the item is in one calendar only.
+        moveObject: tracked(async (url, targetCalendarId, data, uid) => {
           const source = findCalendarByObject(url);
           const obj = source ? get().objects[source.id][url] : undefined;
           if (!source || !obj) throw new Error(t('data.itemMissing'));
@@ -1272,7 +1278,7 @@ export const useData = create<DataState>()(
             if (stray) await get().applyOps([{ type: 'delete', url: copied, etag: stray.etag }]).catch(() => {});
             throw err;
           }
-        },
+        }),
 
         addSubscription: async ({ url, name, color }) => {
           const remoteId = `sub-${crypto.randomUUID()}`;
@@ -1345,7 +1351,7 @@ export const useData = create<DataState>()(
           }
         },
 
-        importObjects: async (calId, items, options = {}) => {
+        importObjects: tracked(async (calId, items, options = {}) => {
           const { cal, backend } = writable(calendarById(calId), 'data.calendarMissing');
           // The same UID twice in one import: the later one wins, as in a file.
           const unique = [...new Map(items.map((i) => [i.uid, i])).values()];
@@ -1445,7 +1451,7 @@ export const useData = create<DataState>()(
           }
           if (unread.length) void get().syncAccount(cal.accountId).catch(() => {});
           return imported;
-        },
+        }),
       };
     },
     {

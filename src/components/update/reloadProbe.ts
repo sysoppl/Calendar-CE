@@ -4,6 +4,7 @@
 import type { ReloadProbe } from '@/lib/appUpdate/reload';
 import { isDialogOpen } from '@/components/ui/Modal';
 import { useData } from '@/store/data';
+import { usePendingWrites } from '@/store/pendingWrites';
 import { useUi } from '@/store/ui';
 
 /** Text fields: what a person types into (not buttons, boxes or sliders). */
@@ -14,13 +15,44 @@ function isTextField(el: Element | null): boolean {
 }
 
 /**
- * Work under way that a reload would cut off without a word: a sync of any
- * account (it writes what was changed here to the CalDAV server). Moving
- * calendars between accounts runs in its own dialog, which counts as open
- * anyway.
+ * Work under way that a reload would cut off without a word: a write on its
+ * way (an item or a calendar changed, moved, deleted, imported; the event
+ * card's delete, a drag and a toast's Undo too, which run with nothing open:
+ * src/store/pendingWrites.ts), and a sync of any account (it writes what was
+ * changed here to the CalDAV server). Moving calendars between accounts runs
+ * in its own dialog, which counts as open anyway.
  */
 function workUnderWay(): boolean {
-  return Object.values(useData.getState().syncing).some(Boolean);
+  return usePendingWrites.getState().count > 0 || Object.values(useData.getState().syncing).some(Boolean);
+}
+
+/** Calls `changed` whenever what `workUnderWay` reads may have changed; returns what stops it. */
+function watchWork(changed: () => void): () => void {
+  const stops = [usePendingWrites.subscribe((s, before) => s.count !== before.count && changed()), useData.subscribe((s, before) => s.syncing !== before.syncing && changed())];
+  return () => {
+    for (const stop of stops) stop();
+  };
+}
+
+/**
+ * Resolves once no work is under way (at once when none is), or after
+ * `timeoutMs` all the same: a write that hangs does not hold the update for
+ * good. Never rejects. The update check waits on it right before it loads
+ * the page (`workDone` of `startAppUpdate`).
+ */
+export function whenWorkDone(timeoutMs: number): Promise<void> {
+  if (!workUnderWay()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    const stop = watchWork(() => {
+      if (!workUnderWay()) done();
+    });
+  });
 }
 
 /** The page as it is now. */
@@ -53,12 +85,13 @@ export function readReloadProbe(): ReloadProbe {
 
 /**
  * Calls `changed` whenever what `readReloadProbe` reads may have changed: the
- * interface's store (editors, Settings, prompts), the data store (syncs), a
- * dialog opened or closed (each is a child of <body>, as the toasts are), the
- * focus moving and text typed or cleared. No polling. Returns what stops it.
+ * interface's store (editors, Settings, prompts), the writes under way, the
+ * data store (syncs), a dialog opened or closed (each is a child of <body>, as
+ * the toasts are), the focus moving and text typed or cleared. No polling.
+ * Returns what stops it.
  */
 export function watchReloadProbe(changed: () => void): () => void {
-  const stops = [useUi.subscribe(changed), useData.subscribe((s, before) => s.syncing !== before.syncing && changed())];
+  const stops = [useUi.subscribe(changed), watchWork(changed)];
   if (typeof document !== 'undefined') {
     const observer = typeof MutationObserver === 'function' ? new MutationObserver(() => changed()) : null;
     observer?.observe(document.body, { childList: true });

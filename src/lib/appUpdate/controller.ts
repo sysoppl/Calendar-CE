@@ -21,6 +21,8 @@
 // anyway after `graceMs` (10 minutes) of waiting: covered by the lock, what
 // is open stays as it was and work under way goes on; only the lock's
 // button loads the page again, and it does so by itself once that is safe.
+// Right before it loads the page (by itself or from the button) it waits for
+// writes under way to land (`workDone`), at most `workWaitMs`.
 // Reminders the Android app has scheduled keep firing; only the screen is locked.
 
 import { create } from 'zustand';
@@ -84,6 +86,15 @@ export interface AppUpdateEnvironment {
   intervalMs?: number;
   /** Before the page loads again by itself, for writes under way to land (ms). */
   settleMs?: number;
+  /**
+   * Resolves once no work that a reload would cut off is under way (a write
+   * on its way, a sync), or after `timeoutMs` all the same; never rejects
+   * (src/components/update/reloadProbe.ts `whenWorkDone`). Awaited right
+   * before the page loads again.
+   */
+  workDone?: (timeoutMs: number) => Promise<void>;
+  /** The longest `workDone` is waited for (ms). */
+  workWaitMs?: number;
   /** How long a newer version waits for a safe moment before it locks anyway (ms). */
   graceMs?: number;
 }
@@ -94,7 +105,7 @@ export interface AppUpdateEnvironment {
  * must not be cut off, before the lock comes anyway (README, "Newest version
  * only").
  */
-export const APP_UPDATE_TIMING = Object.freeze({ gapMs: 60_000, intervalMs: 15 * 60_000, settleMs: 1500, graceMs: 10 * 60_000 });
+export const APP_UPDATE_TIMING = Object.freeze({ gapMs: 60_000, intervalMs: 15 * 60_000, settleMs: 1500, graceMs: 10 * 60_000, workWaitMs: 30_000 });
 
 export interface AppUpdateController {
   /** Asks now (one ask at a time; the one under way is returned). */
@@ -111,6 +122,9 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
   const intervalMs = env.intervalMs ?? APP_UPDATE_TIMING.intervalMs;
   const settleMs = env.settleMs ?? APP_UPDATE_TIMING.settleMs;
   const graceMs = env.graceMs ?? APP_UPDATE_TIMING.graceMs;
+  const workWaitMs = env.workWaitMs ?? APP_UPDATE_TIMING.workWaitMs;
+  /** Waits for writes under way (bounded); without a `workDone` it does not wait. */
+  const workDone = () => env.workDone?.(workWaitMs).catch(() => {}) ?? Promise.resolve();
   useAppUpdate.setState({ ...INITIAL_APP_UPDATE, channel }, true);
   if (channel === 'none') return { check: async () => {}, update: async () => {}, stop() {} };
 
@@ -186,6 +200,9 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
     unwatchSafety();
     await new Promise((resolve) => setTimeout(resolve, settleMs));
     if (stopped) return;
+    // A write started meanwhile (a sync, say: the lock covers the rest) lands first.
+    await workDone();
+    if (stopped) return;
     // Noted before it goes: should the load bring this version again, the lock waits for the button.
     if (!writeReloadMark(env.session, latest)) return set({ busy: false });
     await refreshWorker(env.shell);
@@ -227,6 +244,9 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
     if (channel !== 'web' || !now.latest) return;
     unwatchSafety();
     set({ busy: true });
+    // Nor does the button cut off a write: a change saved a moment ago, a delete from the event card.
+    await workDone();
+    if (stopped) return;
     // Asked for by hand. The caches of the app shell and the worker go first, so that the load really
     // comes from the server, but only once the server has just said again that it has the newer version:
     // offline, or with the server out of reach, they are the one copy of the app that still starts, and

@@ -32,6 +32,9 @@ interface Rig {
   cacheKeys: string[];
   unregister: ReturnType<typeof vi.fn>;
   update: ReturnType<typeof vi.fn>;
+  /** Work under way as `workDone` sees it: set a gate, and the wait ends when it opens. */
+  work: { gate: Promise<void> | null };
+  workDone: ReturnType<typeof vi.fn>;
 }
 
 let rig: Rig | null = null;
@@ -55,6 +58,10 @@ function start(channel: UpdateChannel, options: { current?: string; answer?: Ver
   const update = vi.fn(async () => {});
   const fetchAnswer = vi.fn(async () => answer.current);
   const reload = vi.fn();
+  const work: { gate: Promise<void> | null } = { gate: null };
+  const workDone = vi.fn(async (_timeoutMs: number) => {
+    if (work.gate) await work.gate;
+  });
   const env: AppUpdateEnvironment = {
     channel,
     current: options.current ?? '1.16.0',
@@ -68,6 +75,7 @@ function start(channel: UpdateChannel, options: { current?: string; answer?: Ver
       serviceWorker: { getRegistrations: async () => [{ unregister, update } as unknown as ServiceWorkerRegistration] },
     },
     online: () => online.current,
+    workDone,
     listen,
     watchSafety: (fn) => {
       expect(changed).toBeNull();
@@ -93,6 +101,8 @@ function start(channel: UpdateChannel, options: { current?: string; answer?: Ver
     cacheKeys,
     unregister,
     update,
+    work,
+    workDone,
   };
   return rig;
 }
@@ -184,6 +194,35 @@ describe('the browser', () => {
     expect(r.reload).not.toHaveBeenCalled();
     expect(r.cacheKeys).toHaveLength(2);
     expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: false, busy: false, latest: null });
+  });
+
+  it('lets a write that started during the pause land before it loads by itself', async () => {
+    const r = start('web', { answer: { version: '1.16.1' } });
+    let land!: () => void;
+    r.work.gate = new Promise<void>((resolve) => (land = resolve));
+    await settle();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, busy: true });
+    expect(r.workDone).toHaveBeenCalledWith(APP_UPDATE_TIMING.workWaitMs);
+    expect(r.reload).not.toHaveBeenCalled();
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(r.reload).toHaveBeenCalledOnce();
+  });
+
+  it("waits with the lock's button too until what is being written has landed", async () => {
+    const r = start('web', { answer: { version: '1.16.1' }, session: memorySession({ [RELOAD_MARK_KEY]: '1.16.1' }) });
+    await settle();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, busy: false });
+    let land!: () => void;
+    r.work.gate = new Promise<void>((resolve) => (land = resolve));
+    const pressed = r.controller.update();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useAppUpdate.getState().busy).toBe(true);
+    expect(r.reload).not.toHaveBeenCalled();
+    expect(r.unregister).not.toHaveBeenCalled();
+    land();
+    await pressed;
+    expect(r.reload).toHaveBeenCalledOnce();
   });
 
   it('never covers what is open: no lock while it is, a notice instead', async () => {
