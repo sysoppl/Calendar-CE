@@ -238,7 +238,11 @@ person: the service passes cards on, and could pass on one of its own. Two thing
   halves, sorted, give 60 digits, shown as 12 groups of 5. Each half is worth about 100 bits (10^30 ≈ 2^99.7): to show
   somebody a card of its own with the real person's half, the service would have to find keys whose half matches it,
   some 10^30 tries of 5200 hashes each. A card that differs in any key, the ML-DSA key included, has another `cardId`
-  and so, but for that chance, another half.
+  and so, but for that chance, another half: the `cardId` covers the whole X-Wing key (its ML-KEM-768 and its X25519
+  part), the Ed25519 key and the ML-DSA-65 key. Against a quantum computer, Grover's search for such keys would still
+  take about 2^50 steps one after another, each its own key pair, SHA-256 and 5200 SHA-512 inside the quantum
+  computer, which no machine in view comes near. Since a card never changes, the search could start long before the
+  comparison, so it is that number of steps in a row that bounds it, not the time left.
 
 Both apps arrive at the same number only if each holds the other's real card. Two people who compare it over a
 channel the service doesn't control (in person, on a call) therefore know that nobody put other keys between them.
@@ -319,6 +323,15 @@ values verify with the owner's card alone.
 That highest version is kept in the account's encrypted settings, per calendar and owner, so the service can't hand
 out an old roster again to a device of an account that has seen a newer one, and a roster of anybody else can't raise
 the number the real owner's rosters must pass.
+
+Nor is a second roster of the version already held taken. The owner's app makes one roster per version and the hosted
+service stores each version once, so two rosters of one version whose content differs (all but the time; people
+compared in a fixed order) are a fork: two rosters the owner's keys signed, shown by turns. The one held stays. On the
+owner's devices the calendar is then held as for a roster the owner's app didn't make (below); on a member's device it
+is read-only and shows the owner's keys as changed, and nothing else of that answer is taken, its grant neither, until
+a roster of a higher version comes. The same holds on a member's device for a roster that names the account with keys
+other than its own card's (Ed25519 key, `pqHash`, `cardId`): the owner confirmed a card the service put in, and
+whoever holds it could write as the account. A device that never held the roster of that version can't tell.
 
 A writer who leaves, is removed or becomes a viewer moves to `former` with the new generation, so that what they wrote
 before still counts. A viewer never does, and a former writer made a viewer keeps the entry of then. A former writer
@@ -464,8 +477,9 @@ The service stores and delivers; these rules decide what a device does with what
   settings, so every device of the account knows it once it has read them. If a device doesn't hold that key yet, the
   calendar is read-only on it until the grant arrives. While a removal the owner made has no new generation yet, the
   owner's devices don't write to the calendar at all.
-- **A device never takes an item at an older generation than it accepted it at.** An older copy handed out again is
-  refused.
+- **A device never takes an item, or the calendar's details, at an older generation than it accepted them at.** An
+  older copy handed out again is refused, so an older name, description or list of people sealed with an older
+  generation is not taken back either.
 
 ## What the service can and can't see
 
@@ -511,7 +525,9 @@ Sharing adds these:
   generations up to their removal. Items written before the removal are not encrypted again; they stay under their old
   generation. Everything written afterwards uses the new key, which the removed person never received. Until the new
   generation is made, the owner's devices write nothing to the calendar, but the other members' apps, which don't know
-  of the removal yet, still write with the generation they hold.
+  of the removal yet, still write with the generation they hold. The ids the items are stored under stay those of
+  generation 0, whose key the person keeps: shown the stored items (only the service could), they can tell which one
+  holds an item whose UID they know and see it change, its size and time, not what it says.
 - **A member held back from a new generation stays behind.** A member whose card can't be checked when a new
   generation is made keeps the generations they had and gets the new one only once their safety number has been
   compared again; until then the calendar is read-only for them, and the owner's app shows their keys as changed.
@@ -534,15 +550,18 @@ Sharing adds these:
   removed viewer can't do this: a viewer's signature never counts.
 - **Nobody checks the author's signature of a shared reminder list.** The Android app, the one reader that acts on
   it, checks that the list opens with the right key for the right calendar, not who signed it. The phone is only
-  given reminder keys from the generation in use onwards, so the writer is someone in the calendar now. That includes
-  viewers: a viewer together with the service could give the others' phones wrong reminders. They could not change an
-  event.
+  given reminder keys from the generation in use onwards, so the writer is someone in the calendar now. A writer gains
+  nothing by this: a writer can give everybody any reminder anyway, with an event that carries it. A viewer holds the
+  key too but can't store a list the phones take: the hosted service lets only people who may edit write it, and the
+  phones read only a list stored that way. A viewer together with the service could give the others' phones wrong
+  reminders. They could not change an event. Closing this takes checking the list's signatures on Android (ML-DSA-65
+  and Ed25519, with the writers' keys from the roster).
 - **The service can withhold or delay, and deletions are not authenticated.** As for private data, the service can
   make an item look deleted, or not deliver it.
 - **A device shown only old data keeps acting on old state.** The service can keep handing a device an old roster and
   old items. What bounds this is what was seen before: the highest roster version and generation the account has seen
-  for that calendar and owner, and the generation at which the device accepted each item. A device that was never
-  shown anything newer can't tell.
+  for that calendar and owner, the content of the roster held at that version, and the generation at which the device
+  accepted each item and the calendar's details. A device that was never shown anything newer can't tell.
 - **A new device can be shown older settings, or none.** An account's encrypted settings about sharing are a value the
   service keeps, and nothing the service can't roll back on its own says how new they are, or that they exist. A
   device that holds them keeps what it saw: its copy is merged with every copy it reads, and a removal is never undone
@@ -570,13 +589,20 @@ Sharing adds these:
   the calendar is then not taken there either, until the owner invites the person again. A calendar the account made is
   noted as gone only by the device that deleted it, or by one that held it.
 - **The post-quantum halves come from a library that only its author has reviewed, and that isn't constant-time.**
-  X25519 and Ed25519 come from `@noble/curves`, and SHA-512 from `@noble/hashes`, both audited independently.
-  ML-KEM-768, the X-Wing combiner and ML-DSA-65 come from `@noble/post-quantum`, which so far has been reviewed only by
-  its own author (its README says so), never independently. Being plain JavaScript, it isn't constant-time: a timing
-  or other side channel on the device could leak its secret keys, and then only the classical half would stand. X-Wing
-  itself is still a draft specification (draft-connolly-cfrg-xwing-kem). The known-answer tests (see
-  [Check it yourself](#check-it-yourself)) show that the library computes what the standards say, not that it leaks
-  nothing.
+  X25519 and Ed25519 come from `@noble/curves` 2.4.0, and SHA-512 from `@noble/hashes` 2.4.0, both audited
+  independently, though not at these versions: `@noble/curves` last at 2.3.0 (Trail of Bits, August 2026),
+  `@noble/hashes` at 1.0.0 (Cure53, 2022). ML-KEM-768, the X-Wing combiner and ML-DSA-65 come from
+  `@noble/post-quantum` 0.7.1, which so far has been reviewed only by its own author (at 0.6.1, April 2026, as its README
+  says), never independently. Being plain JavaScript, it isn't constant-time: a timing or other side channel on the
+  device could leak its secret keys, and then only the classical half would stand. The versions are pinned exactly
+  (`package.json`, and the lockfile's hashes). The known-answer tests and a second X-Wing built from Node's own
+  ML-KEM-768 and X25519 (see [Check it yourself](#check-it-yourself)) show that the library computes what the standards
+  say, not that it leaks nothing; they also stop an update of the library that computes anything else (a changed
+  X-Wing would change every card). A grant is decapsulated only after both halves of the owner's signature on it hold,
+  so nobody without the owner's keys, the service included, can have a device decapsulate ciphertexts of their
+  choosing, which a timing attack on ML-KEM's decapsulation needs by the thousand. X-Wing itself is still a draft
+  specification (draft-connolly-cfrg-xwing-kem-11, September 2026, informational); its test vectors are the same from
+  draft 06 to 11.
 - **Breaking one primitive gives an attacker (the service, or anybody with its data) next to nothing.**
   - The elliptic curves (X25519 and Ed25519, say with a quantum computer): nothing. The keys in grants stay sealed by
     ML-KEM-768, and no signature can be made without ML-DSA-65 as well.
@@ -589,9 +615,15 @@ Sharing adds these:
     collision, would give more: a card with other keys but the same `cardId` would pass the remembered card, the
     owner's confirmation and the safety number, and a member's ML-DSA key could be swapped for another with the hash
     the roster names, leaving only Ed25519 for that member's values. So the binding of an author signature to the
-    value is as strong as SHA-256's resistance to collisions, about 128 bits against classical attackers; the
+    value is as strong as SHA-256's resistance to collisions, about 128 bits against classical attackers (a quantum
+    search for collisions needs about as much quantum memory as it saves steps, and is not counted as faster); the
     composite ML-DSA signatures of RFC 10073 hash the message with SHA-512 instead, which this format doesn't do. A
     break of SHA-256 as a keyed function would break the envelopes of all data, private as well as shared.
+  - SHA-3: ML-KEM-768 and ML-DSA-65 are built on it, and so is X-Wing's combiner (SHA3-256 over both shared secrets,
+    the X25519 ciphertext and key) and the expansion of its seed (SHAKE256). The classical halves don't use it, and
+    X25519's secret goes into the combiner, so a weakness of SHA-3 short of ignoring part of what it hashes leaves the
+    grants sealed by X25519 and the signatures made by Ed25519; together with a break of the elliptic curves it would
+    weaken both halves at once.
 - **Breaking two together.** The elliptic curves and ML-KEM-768: the grants the service keeps open, so whoever holds
   them reads every shared calendar. The elliptic curves and ML-DSA-65 (both halves of every signature): the attacker
   can sign in anybody's name. The owner's devices still take no roster and no key of their own calendar that the
@@ -679,10 +711,21 @@ included), one roster with its tag and one signature of each kind with the exact
 tests of the post-quantum primitives: ML-DSA-65 against NIST's ACVP vectors (key generation, deterministic and hedged
 signing with a context, and verification with every kind of failure), each case also checked with Node's ML-DSA, plus
 fresh keys signed by each implementation and checked by the other; and X-Wing against the three test vectors of its
-draft specification. The file says where each vector comes from. To run only these:
+draft specification. The file says where each vector comes from. `kat.test.ts` also checks X-Wing against a second
+implementation put together from Node's own parts (OpenSSL's ML-KEM-768 and X25519, SHA3-256, SHAKE256): the same key
+pair from a seed, each side opening what the other sealed, the same implicit rejection of a changed ciphertext, and a
+grant of `share.ts` opened with it.
+
+[`compat.test.ts`](../src/lib/crypto/compat.test.ts) holds a frozen copy of the envelope of the hosted edition's
+1.15.3, the last version before sharing, whose apps stay in use: an account's own values (generation 0, kinds 1 to 5)
+are sealed byte for byte as 1.15.3 seals them and each version opens what the other sealed, every vector and reject
+vector is judged alike, and 1.15.3 refuses a shared calendar's value (another generation) as a newer version's instead
+of misreading it. [`share-order.test.ts`](../src/lib/crypto/share-order.test.ts) shows that a grant reaches
+decapsulation only once both halves of the owner's signature hold. To run only these:
 
 ```sh
-npx vitest run src/lib/crypto/share.test.ts src/lib/crypto/vectors.test.ts src/lib/crypto/kat.test.ts
+npx vitest run src/lib/crypto/share.test.ts src/lib/crypto/vectors.test.ts src/lib/crypto/kat.test.ts \
+  src/lib/crypto/compat.test.ts src/lib/crypto/share-order.test.ts
 ```
 
 Found a weakness? Please report it privately, as described in [SECURITY.md](../SECURITY.md).

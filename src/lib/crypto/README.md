@@ -6,7 +6,9 @@ so that anyone can check how it encrypts data. The self-hosted edition doesn't c
 - **Specification:** [`docs/ENCRYPTION.md`](../../../docs/ENCRYPTION.md)
 - **Test vectors:** [`vectors.json`](vectors.json), checked by [`vectors.test.ts`](vectors.test.ts) against an independent
   implementation on Node's `crypto`; known-answer tests of ML-DSA-65 and X-Wing in [`kat.json`](kat.json), checked by
-  [`kat.test.ts`](kat.test.ts)
+  [`kat.test.ts`](kat.test.ts), which also checks X-Wing against a second one built from Node's ML-KEM-768 and X25519;
+  the envelope of the hosted 1.15.3, frozen, in [`compat.test.ts`](compat.test.ts); a grant decapsulated only after
+  its signature holds, in [`share-order.test.ts`](share-order.test.ts)
 - **Run the tests:** `npx vitest run src/lib/crypto`
 
 | File            | What it does                                                         |
