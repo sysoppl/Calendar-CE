@@ -149,6 +149,43 @@ describe('the browser', () => {
     expect(r.reload).toHaveBeenCalledOnce();
   });
 
+  it('drops the offline copy of the app only when the server has just said again that it has the newer version', async () => {
+    const r = start('web', { answer: { version: '1.16.1' }, session: memorySession({ [RELOAD_MARK_KEY]: '1.16.1' }) });
+    await settle();
+    expect(useAppUpdate.getState()).toMatchObject({ locked: true, busy: false, latest: '1.16.1' });
+    // Offline: without the worker and its caches the page would load to the browser's error page and
+    // stay there. It loads again with them, and the copy they keep starts (a start that cannot ask is not locked).
+    r.online.current = false;
+    await r.controller.update();
+    expect(r.fetchAnswer).toHaveBeenCalledOnce();
+    expect(r.cacheKeys).toHaveLength(2);
+    expect(r.unregister).not.toHaveBeenCalled();
+    expect(r.reload).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the offline copy when the server does not answer the button either', async () => {
+    const r = start('web', { answer: { version: '1.16.1' }, session: memorySession({ [RELOAD_MARK_KEY]: '1.16.1' }) });
+    await settle();
+    // Online, but the server is down, or a Wi-Fi login page answers in its place.
+    r.answer.current = null;
+    await r.controller.update();
+    expect(r.fetchAnswer).toHaveBeenCalledTimes(2);
+    expect(r.cacheKeys).toHaveLength(2);
+    expect(r.unregister).not.toHaveBeenCalled();
+    expect(r.reload).toHaveBeenCalledOnce();
+    expect(r.session.values.get(RELOAD_MARK_KEY)).toBe('1.16.1');
+  });
+
+  it('unlocks rather than loads when the server went back to this version before the button was pressed', async () => {
+    const r = start('web', { answer: { version: '1.16.1' }, session: memorySession({ [RELOAD_MARK_KEY]: '1.16.1' }) });
+    await settle();
+    r.answer.current = { version: '1.16.0' };
+    await r.controller.update();
+    expect(r.reload).not.toHaveBeenCalled();
+    expect(r.cacheKeys).toHaveLength(2);
+    expect(useAppUpdate.getState()).toMatchObject({ locked: false, waiting: false, busy: false, latest: null });
+  });
+
   it('never covers what is open: no lock while it is, a notice instead', async () => {
     const r = start('web', { answer: { version: '1.16.1' } });
     r.safe.current = false;

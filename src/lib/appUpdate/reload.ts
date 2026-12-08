@@ -5,7 +5,8 @@
 // the new load still bring the old bundle (a cache between the browser and
 // the site, a worker that hangs on), the lock stays with a button instead,
 // which also clears the app shell's caches and takes the service worker away
-// before it loads again. Nothing here touches what the app keeps of the
+// before it loads again, once the server has said again that it has the newer
+// version (./controller.ts `update`). Nothing here touches what the app keeps of the
 // user's (IndexedDB, localStorage): only the caches named `calendar-shell-*`
 // and a mark in this tab's sessionStorage.
 

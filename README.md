@@ -398,8 +398,10 @@ hold unsaved input (a dialog, editor, Settings or search, text typed into a fiel
 notice says that the app updates once that is saved or closed, and the full page comes the moment it is (after 10
 minutes of waiting it comes anyway, over what is open, which stays as it was). The page then loads the new version by
 itself, once per version and tab and only with nothing open; otherwise, or when that load still brought the old
-version, **Load the new version** clears the app's cached shell and loads it from the server. Calendars, tasks and
-settings stay as they are. An answer that is missing or not a version
+version, **Load the new version** asks the server once more and, if it still has the newer version, clears the app's
+cached shell and loads it from the server. Offline, or with the server out of reach, the button keeps that cached
+copy and only loads the page again, so the app still starts; if the server went back to this version meanwhile, the
+lock lifts instead. Calendars, tasks and settings stay as they are. An answer that is missing or not a version
 changes nothing, so a device that is offline keeps working, and a well-formed answer that is not newer (a rolled-back
 release) lifts the lock again. The Android app follows your server only when it is built for it
 ([Android app](#android-app)).

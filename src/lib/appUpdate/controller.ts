@@ -225,11 +225,23 @@ export function createAppUpdate(env: AppUpdateEnvironment): AppUpdateController 
     if (stopped || !now.locked || now.busy) return;
     // The Android app's lock is a download link; nothing to run here.
     if (channel !== 'web' || !now.latest) return;
-    // Asked for by hand: the caches of the app shell and the worker go first, so the load really comes from the server.
     unwatchSafety();
-    writeReloadMark(env.session, now.latest);
     set({ busy: true });
-    await dropAppShell(env.shell);
+    // Asked for by hand. The caches of the app shell and the worker go first, so that the load really
+    // comes from the server, but only once the server has just said again that it has the newer version:
+    // offline, or with the server out of reach, they are the one copy of the app that still starts, and
+    // without them the page would load to the browser's error page and stay there. The page then loads
+    // again with them (a start that cannot ask is not locked, as at any start).
+    const answer = env.online() ? await env.fetchAnswer(env.versionUrl).catch(() => null) : null;
+    if (stopped) return;
+    if (answer && !isNewer(answer.version, current)) {
+      // The server went back to this version meanwhile (a release rolled back): nothing to load.
+      settleReloadMark(env.session, current);
+      forget();
+      return set({ locked: false, waiting: false, latest: null, busy: false });
+    }
+    writeReloadMark(env.session, answer?.version ?? now.latest);
+    if (answer) await dropAppShell(env.shell);
     if (!stopped) env.reload();
   }
 
