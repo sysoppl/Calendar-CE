@@ -637,8 +637,10 @@ In development the proxy may reach a CalDAV server on your own machine (e.g. Rad
   being typed: while an editor, a dialog or a field with text is open, a change is on its way or a CalDAV sync runs,
   a small notice says that the app updates once that is saved or closed, and the page comes then. After 10 minutes of
   waiting it comes anyway, over what is open, which stays as it was, and offers once **Go back and save first**: 5
-  more minutes to save or close it. The web app loads the new version by itself when nothing is open that could hold
-  unsaved input, and otherwise offers **Load the new version**, which keeps the app's cached copy when your server
+  more minutes to save or close it (a press on it leaves Quick Create and the event card open). It never comes over
+  **Move my data…** while that runs, however long it takes: the update follows once the data is moved. The web app
+  loads the new version by itself when nothing is open that could hold unsaved input, and otherwise offers
+  **Load the new version**, which keeps the app's cached copy when your server
   can't be reached, so a device that is offline keeps working. Calendars, tasks and settings stay as they are. The
   server sends the new `/version.json` uncached. The Android app asks only the server it was built for
   (`VITE_UPDATE_URL`, with `VITE_ANDROID_URL` for **Download the update**, linked with the new version in its query
