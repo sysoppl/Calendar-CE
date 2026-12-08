@@ -548,14 +548,17 @@ Sharing adds these:
   therefore relies on the service's refusal and clean-up, not on the encryption. Closing this would need the owner to
   sign the former writer's items, or a list of them, at the removal or demotion, which the format doesn't have yet. A
   removed viewer can't do this: a viewer's signature never counts.
-- **Nobody checks the author's signature of a shared reminder list.** The Android app, the one reader that acts on
-  it, checks that the list opens with the right key for the right calendar, not who signed it. The phone is only
+- **The Android app doesn't check the author's signature of a shared reminder list.** The web app checks it, both
+  halves, with the writers' keys from the roster, before it decides whether the list has to be written again. The
+  Android app, the one reader that reminds from the list, checks that it opens with the right key for the right
+  calendar, not who signed it. The phone is only
   given reminder keys from the generation in use onwards, so the writer is someone in the calendar now. A writer gains
   nothing by this: a writer can give everybody any reminder anyway, with an event that carries it. A viewer holds the
   key too but can't store a list the phones take: the hosted service lets only people who may edit write it, and the
   phones read only a list stored that way. A viewer together with the service could give the others' phones wrong
-  reminders. They could not change an event. Closing this takes checking the list's signatures on Android (ML-DSA-65
-  and Ed25519, with the writers' keys from the roster).
+  reminders. They could not change an event: Done on such a reminder completes a task only when the title the
+  reminder showed is that task's own, and opens the task otherwise. Closing this takes checking the list's signatures
+  on Android (ML-DSA-65 and Ed25519, with the writers' keys from the roster).
 - **The service can withhold or delay, and deletions are not authenticated.** As for private data, the service can
   make an item look deleted, or not deliver it.
 - **A device shown only old data keeps acting on old state.** The service can keep handing a device an old roster and
