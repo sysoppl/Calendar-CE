@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { fromBase64, fromHex, toBase64, toHex, utf8 } from './encoding';
 import {
   CryptoError,
+  envelopeScheme,
   KIND,
   keyGenOf,
   MAX_PLAINTEXT_BYTES,
@@ -275,6 +276,51 @@ describe('tampering', () => {
     for (const candidate of bad) await expectCode(open(KEY, 1, CTX, candidate), 'format');
     await expectCode(open(KEY, 1, CTX, undefined as unknown as string), 'format');
     await expectCode(open(KEY, 1, CTX, fromBase64(text) as unknown as string), 'format');
+  });
+});
+
+describe('reading the header without a key', () => {
+  it('knows its own scheme, whatever the kind, key or place', async () => {
+    for (const kind of KINDS) expect(envelopeScheme(await seal(KEY, kind, CTX, MESSAGE))).toBe('known');
+    // Sealed for another key or place: the header is the same, opening is what fails.
+    const text = await seal(OTHER_KEY, 4, { ...CTX, scope: 'prefs', id: 'rk' }, MESSAGE);
+    expect(envelopeScheme(text)).toBe('known');
+    await expectCode(open(KEY, 4, CTX, text), 'auth');
+  });
+
+  it('names exactly the headers open refuses as of another version', async () => {
+    const text = await seal(KEY, 1, CTX, MESSAGE);
+    for (const value of [0, 2, 255]) {
+      for (const index of [0, 1, 3]) {
+        const newer = withByte(text, index, () => value);
+        expect(envelopeScheme(newer)).toBe('unknown');
+        await expectCode(open(KEY, 1, CTX, newer), 'version');
+      }
+    }
+    for (const index of [4, 5, 6, 7]) expect(envelopeScheme(withByte(text, index, () => 1))).toBe('unknown');
+    // The kind and everything after the header are for open to judge.
+    expect(envelopeScheme(withByte(text, 2, () => 9))).toBe('known');
+    expect(envelopeScheme(withByte(text, HEADER, (byte) => byte ^ 1))).toBe('known');
+    expect(envelopeScheme(toBase64(fromBase64(text).subarray(0, HEADER)))).toBe('known');
+  });
+
+  it('judges the key generation against the one the reader expects, as open does', async () => {
+    const text = await seal(KEY, 1, CTX, MESSAGE, 7);
+    expect(envelopeScheme(text, 7)).toBe('known');
+    expect(await open(KEY, 1, CTX, text, 7)).toEqual(MESSAGE);
+    expect(envelopeScheme(text)).toBe('unknown');
+    await expectCode(open(KEY, 1, CTX, text), 'version');
+    expect(envelopeScheme(await seal(KEY, 1, CTX, MESSAGE), 7)).toBe('unknown');
+    expect(() => envelopeScheme(text, -1)).toThrow(CryptoError);
+  });
+
+  it('calls text that is no envelope malformed, as open does', async () => {
+    const text = await seal(KEY, 1, CTX, MESSAGE);
+    for (const candidate of ['', 'not an envelope', text + '=', text.slice(0, -1), toBase64(fromBase64(text).subarray(0, HEADER - 1))]) {
+      expect(envelopeScheme(candidate)).toBe('malformed');
+      await expectCode(open(KEY, 1, CTX, candidate), 'format');
+    }
+    expect(envelopeScheme(undefined as unknown as string)).toBe('malformed');
   });
 });
 

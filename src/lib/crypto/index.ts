@@ -15,7 +15,7 @@ export { deriveLogin, deriveRecovery } from './kdf';
 export type { LoginKeys, RecoveryKeys } from './kdf';
 export { generateAccountKey, importAccountKeys, exportReminderKey, rowId, objectRowLabel, randomRowId, SETTINGS_ROW_LABEL } from './keys';
 export type { AccountKeys } from './keys';
-export { seal, open, sealJson, openJson, keyGenOf, paddedLength, sealedLength, KIND, MAX_KEY_GENERATION, MAX_PLAINTEXT_BYTES } from './envelope';
+export { seal, open, sealJson, openJson, keyGenOf, envelopeScheme, paddedLength, sealedLength, KIND, MAX_KEY_GENERATION, MAX_PLAINTEXT_BYTES } from './envelope';
 export type { Kind, Context } from './envelope';
 export {
   deriveIdentity,

@@ -19,6 +19,13 @@ so that anyone can check how it encrypts data. The self-hosted edition doesn't c
 | `share.ts`      | Sharing a calendar between accounts (since 1.16): identity and card, safety number, calendar keys by generation, grants (envelope kind 6, and one nobody can open for a member held back from a new generation), rosters, author signatures; every signature is Ed25519 and ML-DSA-65 together. Tests in `share.test.ts` |
 | `primitives.ts`, `encoding.ts` | HKDF, HMAC, SHA-256, constant-time compare; base64/hex/UTF-8 |
 
+`envelopeScheme(text, keyGen = 0)` reads only an envelope's 8-byte header, without a key: `known` when this version
+reads its version, suite and padding scheme and the key generation is `keyGen` (whether it opens is then up to `open`
+with the same `keyGen`), `unknown` when it names one this version doesn't know or another generation (`open` throws
+`version` for any key), `malformed` when it isn't an envelope at all (`open` throws `format`). It lets the app report a
+key wrap written by a newer app as such, not as a wrong key. Key wraps are always generation 0; a shared calendar's
+value of a generation the device doesn't hold yet is waiting for its key (`keyGenOf`), never an update.
+
 The protocol is shared with the hosted apps, so it can't change here on its own: a change to anything that alters the
 bytes (and with it `vectors.json`) would no longer open existing data. Reports and reviews are very welcome; see
 [SECURITY.md](../../../SECURITY.md).

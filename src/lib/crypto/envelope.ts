@@ -224,6 +224,47 @@ export function seal(key: CryptoKey | Uint8Array, kind: Kind, ctx: Context, plai
 }
 
 /**
+ * Why this build cannot open an envelope with this header for a reader that
+ * expects key generation `keyGen` (a scheme it does not know, or another
+ * generation), or null when it can.
+ */
+function unknownScheme(envelope: Uint8Array, keyGen: number): string | null {
+  if (envelope[0] !== VERSION) return 'Unknown envelope version';
+  if (envelope[1] !== SUITE) return 'Unknown cipher suite';
+  if (envelope[3] !== PADDING) return 'Unknown padding scheme';
+  if (readKeyGen(envelope) !== keyGen) return 'Unknown key generation';
+  return null;
+}
+
+/**
+ * What the header of an envelope says, read without a key:
+ * - `known`: the version, suite and padding scheme are the ones this build
+ *   reads and the key generation is `keyGen` (0 unless a shared calendar's
+ *   generation is meant, as for `open`), so whether it opens is up to `open`
+ *   with the same `keyGen` (the key, the kind, the place, the data);
+ * - `unknown`: it names one this build does not know (written by a newer
+ *   app, or damaged in those bytes) or another generation, so `open` with
+ *   this `keyGen` throws `version` whatever the key;
+ * - `malformed`: no envelope at all (not base64, or shorter than a header),
+ *   so `open` throws `format`.
+ * Nothing past the header is looked at. Meant for key wraps (always
+ * generation 0), where `unknown` means "written by a newer app". A shared
+ * calendar's value of a generation the device does not hold yet is not
+ * judged here: that is waiting for keys, never an update (share.ts, `keyGenOf`).
+ */
+export function envelopeScheme(text: string, keyGen = 0): 'known' | 'unknown' | 'malformed' {
+  checkKeyGen(keyGen);
+  let envelope: Bytes;
+  try {
+    envelope = fromBase64(text);
+  } catch {
+    return 'malformed';
+  }
+  if (envelope.length < HEADER_LENGTH) return 'malformed';
+  return unknownScheme(envelope, keyGen) ? 'unknown' : 'known';
+}
+
+/**
  * Opens an envelope, which must be of this `kind`, sealed for this exact
  * context and with the key generation `keyGen` (0 unless a shared calendar's
  * generation is meant). Throws `CryptoError`; the result is a fresh buffer the
@@ -236,10 +277,8 @@ export async function open(key: CryptoKey | Uint8Array, kind: Kind, ctx: Context
   if (envelope.length < HEADER_LENGTH) throw new CryptoError('format', 'The envelope is truncated');
   // The scheme is checked before anything else, so that a value written by a
   // newer app is reported as such and not as damaged.
-  if (envelope[0] !== VERSION) throw new CryptoError('version', 'Unknown envelope version');
-  if (envelope[1] !== SUITE) throw new CryptoError('version', 'Unknown cipher suite');
-  if (envelope[3] !== PADDING) throw new CryptoError('version', 'Unknown padding scheme');
-  if (readKeyGen(envelope) !== keyGen) throw new CryptoError('version', 'Unknown key generation');
+  const unknown = unknownScheme(envelope, keyGen);
+  if (unknown) throw new CryptoError('version', unknown);
   const paddedSize = envelope.length - BODY_OFFSET - TAG_LENGTH;
   if (paddedSize < BLOCK || padTo(paddedSize) !== paddedSize) throw new CryptoError('format', 'The envelope is truncated or has an impossible length');
   if (envelope[2] !== kind) throw new CryptoError('auth', 'The envelope holds another kind of value');
