@@ -34,6 +34,7 @@ export {
   readRoster,
   authorKeys,
   signItem,
+  signerKeyText,
   verifyItem,
   MAX_GRANT_KEYS,
   MAX_ROSTER_MEMBERS,
@@ -42,7 +43,7 @@ export {
   MAX_GRANT_LENGTH,
   MAX_ROSTER_LENGTH,
 } from './share';
-export type { ShareIdentity, ShareCard, CalendarKeys, GenerationKey, GrantPlace, Roster, RosterMember, RosterFormer, RosterExpectation, SignedValue, SignedPlace } from './share';
+export type { ShareIdentity, ShareCard, CalendarKeys, GenerationKey, GrantPlace, Roster, RosterMember, RosterFormer, RosterExpectation, SignedValue, SignedPlace, SignerKeys } from './share';
 export { CryptoError, KdfError } from './errors';
 export type { CryptoErrorCode } from './errors';
 export { toBase64, fromBase64, toBase64Url, fromBase64Url, toHex, fromHex, utf8, fromUtf8, concat, wipe } from './encoding';

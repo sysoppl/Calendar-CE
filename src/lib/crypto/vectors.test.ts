@@ -14,7 +14,9 @@ import {
   createPrivateKey,
   createPublicKey,
   sign as edSign,
+  sign as pqSign,
   verify as edVerify,
+  verify as pqVerify,
   randomBytes,
   timingSafeEqual,
   type KeyObject,
@@ -40,9 +42,11 @@ import {
   readRoster,
   safetyNumber,
   signItem,
+  signerKeyText,
   verifyItem,
   type GrantPlace,
   type Roster,
+  type ShareCard,
   type ShareIdentity,
   type SignedPlace,
   type SignedValue,
@@ -90,11 +94,19 @@ interface IdentityVector {
   dataKey: string;
   kemSeed: string;
   sigSeed: string;
+  pqSeed: string;
+  /** Hex SHA-256 of the 4032-byte ML-DSA secret key. */
+  pqSecretSha256: string;
+  ownKey: string;
   /** Base64. */
   kemPublic: string;
   sigPublic: string;
+  pqPublic: string;
+  /** ML-DSA's rnd for the card's signature, hex. */
+  random: string;
   card: string;
   cardId: string;
+  pqHash: string;
 }
 
 interface SignatureVector {
@@ -105,8 +117,23 @@ interface SignatureVector {
   content: string;
   /** Hex of the bytes signed. */
   message: string;
+  /** ML-DSA's rnd, hex. */
+  random: string;
   /** Base64. */
   signature: string;
+}
+
+interface GrantVector {
+  place: GrantPlace;
+  generations: number[];
+  eseed: string;
+  rowSalt: string;
+  sharedSecret: string;
+  wrapKey: string;
+  plaintext: string;
+  message: string;
+  random: string;
+  grant: string;
 }
 
 interface SharingVectors {
@@ -120,8 +147,9 @@ interface SharingVectors {
     idsKey: string;
     rowIds: { label: string; rowId: string }[];
   };
-  grant: { place: GrantPlace; generations: number[]; eseed: string; rowSalt: string; sharedSecret: string; plaintext: string; message: string; grant: string };
-  roster: { roster: Roster; message: string; text: string };
+  grant: GrantVector;
+  ownGrant: GrantVector;
+  roster: { roster: Roster; message: string; random: string; tagKey: string; text: string };
   signatures: SignatureVector[];
 }
 
@@ -293,8 +321,9 @@ function refRowId(idsKey: string, label: string): string {
   return createHmac('sha256', Buffer.from(idsKey, 'hex')).update(label, 'utf8').digest('hex').slice(0, 32);
 }
 
-// Sharing, with node:crypto's Ed25519 and SHA-512 (X-Wing has no second
-// implementation here; its own test vectors are the library's).
+// Sharing, with node:crypto's Ed25519, ML-DSA-65 and SHA-512 (X-Wing has no
+// second implementation here; kat.test.ts checks it against the draft's test
+// vectors, and ML-DSA against NIST's ACVP vectors as well).
 
 const ED25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 
@@ -315,6 +344,40 @@ function refEdVerify(publicKey: Uint8Array, message: Uint8Array, signature: stri
   return edVerify(null, message, key, Buffer.from(signature, 'base64'));
 }
 
+// ML-DSA-65 with node:crypto (OpenSSL): a key pair from its 32-byte seed
+// (PKCS #8 in the seed-only form of RFC 9881), signatures with a context.
+const ML_DSA_65_PKCS8_SEED_PREFIX = Buffer.from('3034020100300b060960864801650304031204228020', 'hex');
+const HYBRID_LABEL = Buffer.from('cal/v1/share/ed25519+ml-dsa-65');
+const PQ_CONTEXT = Buffer.from('cal/v1/share');
+
+function refPqPrivate(seed: Uint8Array): KeyObject {
+  return createPrivateKey({ key: Buffer.concat([ML_DSA_65_PKCS8_SEED_PREFIX, seed]), format: 'der', type: 'pkcs8' });
+}
+
+/** The 1952-byte public key: what follows the algorithm in the SubjectPublicKeyInfo. */
+function refPqPublic(seed: Uint8Array): Buffer {
+  return Buffer.from(createPublicKey(refPqPrivate(seed)).export({ format: 'der', type: 'spki' })).subarray(-1952);
+}
+
+function refPqPublicKey(publicKey: Uint8Array): KeyObject {
+  const spkiPrefix = Buffer.from('308207b2300b0609608648016503040312038207a100', 'hex');
+  return createPublicKey({ key: Buffer.concat([spkiPrefix, publicKey]), format: 'der', type: 'spki' });
+}
+
+/** Both halves of a hybrid signature, checked with node:crypto: Ed25519 and ML-DSA-65 over M' = label || M. */
+function refHybridVerify(sigPublic: Uint8Array, pqPublic: Uint8Array, message: Uint8Array, signature: string): boolean {
+  const bytes = Buffer.from(signature, 'base64');
+  if (bytes.length !== 64 + 3309) return false;
+  const signed = Buffer.concat([HYBRID_LABEL, message]);
+  return refEdVerify(sigPublic, signed, bytes.subarray(0, 64).toString('base64')) && pqVerify(null, signed, { key: refPqPublicKey(pqPublic), context: PQ_CONTEXT }, bytes.subarray(64));
+}
+
+/** A hybrid signature made with node:crypto alone (ML-DSA hedged by OpenSSL). */
+function refHybridSign(sigSeed: Uint8Array, pqSeed: Uint8Array, message: Uint8Array): string {
+  const signed = Buffer.concat([HYBRID_LABEL, message]);
+  return Buffer.concat([edSign(null, signed, refEdPrivate(sigSeed)), pqSign(null, signed, { key: refPqPrivate(pqSeed), context: PQ_CONTEXT })]).toString('base64');
+}
+
 function refU32(value: number): Buffer {
   const out = Buffer.alloc(4);
   out.writeUInt32BE(value, 0);
@@ -323,8 +386,8 @@ function refU32(value: number): Buffer {
 
 const sha256Of = (text: string) => createHash('sha256').update(text, 'utf8').digest();
 
-function refCardMessage(projectId: string, userId: string, kemPublic: Uint8Array, sigPublic: Uint8Array): Buffer {
-  return Buffer.concat([Buffer.from('cal/v1/share/card'), refField(projectId), refField(userId), refField(kemPublic), refField(sigPublic)]);
+function refCardMessage(projectId: string, userId: string, kemPublic: Uint8Array, sigPublic: Uint8Array, pqPublic: Uint8Array): Buffer {
+  return Buffer.concat([Buffer.from('cal/v1/share/card'), refField(projectId), refField(userId), refField(kemPublic), refField(sigPublic), refField(pqPublic)]);
 }
 
 function refGrantMessage(place: GrantPlace, cipherText: Uint8Array, wrapped: string): Buffer {
@@ -341,9 +404,13 @@ function refItemMessage(what: SignedValue, place: SignedPlace, content: string):
   return Buffer.concat([Buffer.from(`cal/v1/share/${what}`), refField(place.projectId), refField(place.calendarId), ...row, refU32(place.generation), sha256Of(content)]);
 }
 
+function refCardId(kemPublic: Uint8Array, sigPublic: Uint8Array, pqPublic: Uint8Array): Buffer {
+  return createHash('sha256').update(kemPublic).update(sigPublic).update(pqPublic).digest();
+}
+
 /** One person's half of the safety number. */
-function refFingerprint(userId: string, kemPublic: Uint8Array, sigPublic: Uint8Array): string {
-  const key = Buffer.concat([sigPublic, kemPublic]);
+function refFingerprint(userId: string, kemPublic: Uint8Array, sigPublic: Uint8Array, pqPublic: Uint8Array): string {
+  const key = refCardId(kemPublic, sigPublic, pqPublic);
   let hash = createHash('sha512').update(Buffer.from([0, 0])).update(key).update(userId, 'utf8').update(key).digest();
   for (let i = 1; i < 5200; i++) hash = createHash('sha512').update(hash).update(key).digest();
   let digits = '';
@@ -400,13 +467,14 @@ const ABOUT = [
   '"accountKeys": dataKey = HKDF(accountKey, "cal/v1/data", 32); reminderKey = HKDF(accountKey, "cal/v1/reminders", 32); idsKey = HKDF(accountKey, "cal/v1/ids", 32).',
   '"rowIds": rowId = the first 32 hexadecimal characters of HMAC-SHA-256(idsKey of "accountKey", label as UTF-8).',
   'Kinds: 1 object, 2 calendar, 3 settings, 4 key wrap, 5 reminder digest, 6 share grant.',
-  '"sharing": sharing a calendar between accounts. F(x) as above; u32(n) = n as u32 BE; labels such as "cal/v1/share/card" are UTF-8 without a length; base64 is standard with padding; Ed25519 is RFC 8032 (verified strictly); X-Wing is ML-KEM-768 + X25519 (draft-connolly-cfrg-xwing-kem).',
-  '"sharing.identities": kemSeed = HKDF(dataKey, "cal/v1/share/kem", 32), kemPublic = X-Wing public key of kemSeed (1216 bytes); sigSeed = HKDF(dataKey, "cal/v1/share/sig", 32), sigPublic = Ed25519 public key of sigSeed; card = JSON {"v":1,"u":userId,"k":kemPublic,"s":sigPublic,"p":Ed25519(sigSeed, "cal/v1/share/card" || F(projectId) || F(u) || F(kemPublic) || F(sigPublic))}; cardId = hex(SHA-256(kemPublic || sigPublic)).',
-  '"sharing.safetyNumber": per person h = SHA-512(0x0000 || key || userId || key), then 5199 times h = SHA-512(h || key), key = sigPublic || kemPublic; the first 30 bytes of h as six 5-byte big-endian numbers mod 100000, five digits each (the fingerprint); the two fingerprints sorted ascending and joined.',
+  '"sharing": sharing a calendar between accounts. F(x) as above; u32(n) = n as u32 BE; labels such as "cal/v1/share/card" are UTF-8 without a length; base64 is standard with padding; Ed25519 is RFC 8032 (verified strictly); ML-DSA-65 is FIPS 204; X-Wing is ML-KEM-768 + X25519 (draft-connolly-cfrg-xwing-kem).',
+  'Signatures in "sharing" are hybrid: Sig(signer, M) = Ed25519.Sign(sigSeed, M\') || ML-DSA-65.Sign(pqSecret, M\', ctx = "cal/v1/share", rnd = "random"), 64 + 3309 bytes, with M\' = "cal/v1/share/ed25519+ml-dsa-65" || M. ML-DSA is the external, pure interface of FIPS 204 (Algorithm 2) and "random" its 32-byte rnd, fixed here so that the file is reproducible (the apps draw it fresh, hedged signing). A signature counts only when both halves verify.',
+  '"sharing.identities": kemSeed = HKDF(dataKey, "cal/v1/share/kem", 32), kemPublic = X-Wing public key of kemSeed (1216 bytes); sigSeed = HKDF(dataKey, "cal/v1/share/sig", 32), sigPublic = Ed25519 public key of sigSeed; pqSeed = HKDF(dataKey, "cal/v1/share/mldsa", 32), (pqPublic, pqSecret) = ML-DSA-65.KeyGen_internal(pqSeed) (1952 and 4032 bytes, "pqSecretSha256" its SHA-256); ownKey = HKDF(dataKey, "cal/v1/share/own", 32); card = JSON {"v":2,"u":userId,"k":kemPublic,"s":sigPublic,"q":pqPublic,"p":Sig(the identity, "cal/v1/share/card" || F(projectId) || F(u) || F(kemPublic) || F(sigPublic) || F(pqPublic))}; cardId = hex(SHA-256(kemPublic || sigPublic || pqPublic)); pqHash = hex(SHA-256(pqPublic)).',
+  '"sharing.safetyNumber": per person h = SHA-512(0x0000 || key || userId || key), then 5199 times h = SHA-512(h || key), key = the 32 bytes of the cardId; the first 30 bytes of h as six 5-byte big-endian numbers mod 100000, five digits each (the fingerprint); the two fingerprints sorted ascending and joined.',
   '"sharing.calendar": per generation g, dataKey = HKDF(ck, "cal/v1/share/data", 32), reminderKey = HKDF(ck, "cal/v1/share/reminders", 32); idsKey = HKDF(ck of generation 0, "cal/v1/share/ids", 32); rowIds as "rowIds" under that idsKey.',
-  '"sharing.grant": (ct, sharedSecret) = X-Wing encapsulation to the member\'s kemPublic with the randomness "eseed"; w = the envelope (kind 6, key sharedSecret, rowSalt, context {projectId, "share", calendarId, memberId}) of "plaintext"; "message" = "cal/v1/share/grant" || F(projectId) || F(calendarId) || F(ownerId) || F(memberId) || F(ct) || F(w), signed with the owner\'s sigSeed; grant = JSON {"v","c","o","m","ct","w","sig"}. The member opens it with its kemSeed.',
-  '"sharing.roster": text = JSON {"b":body,"sig":Ed25519(owner, "message")}, body = JSON of {"v":1} and "roster" in the order shown, "message" = "cal/v1/share/roster" || F(projectId) || u32(byte length of body) || body.',
-  '"sharing.signatures": "message" = "cal/v1/share/<what>" || F(projectId) || F(calendarId) || F(rowId) (for "item" only) || u32(generation) || SHA-256(content); "signature" = Ed25519 of the signer\'s sigSeed over it.',
+  '"sharing.grant": (ct, sharedSecret) = X-Wing encapsulation to the member\'s kemPublic with the randomness "eseed"; w = the envelope (kind 6, key = "wrapKey", rowSalt, context {projectId, "share", calendarId, memberId}) of "plaintext"; "message" = "cal/v1/share/grant" || F(projectId) || F(calendarId) || F(ownerId) || F(memberId) || F(ct) || F(w); grant = JSON {"v","c","o","m","ct","w","sig"}, sig = Sig(owner, "message"). For a member wrapKey = sharedSecret; for the owner\'s grant to the owner ("sharing.ownGrant") wrapKey = HKDF(sharedSecret, "cal/v1/share/own-grant", 32) with salt = the owner\'s ownKey. The member opens it with its kemSeed (and the owner with its ownKey as well).',
+  '"sharing.roster": text = JSON {"b":body,"sig":Sig(owner, "message"),"own":tag}, body = JSON of {"v":2} and "roster" in the order shown, "message" = "cal/v1/share/roster" || F(projectId) || u32(byte length of body) || body, tag = HMAC-SHA-256(HKDF(ownKey of the owner, "cal/v1/share/own-roster", 32), "message"). Members are named with sigPublic ("s") and pqHash ("q").',
+  '"sharing.signatures": "message" = "cal/v1/share/<what>" || F(projectId) || F(calendarId) || F(rowId) (for "item" only) || u32(generation) || SHA-256(content); "signature" = Sig(signer, "message"). A value written by anybody but the owner carries the signer\'s pqPublic ("q" of the shared object row), which counts only when its SHA-256 is the roster\'s "q" for that signer.',
 ];
 
 const MEMBER = '7a0b1c2d3e4f50617283';
@@ -431,21 +499,28 @@ async function generateSharing(ownerDataKey: string, ics: string, digestJson: st
   for (const p of people) {
     const identity = await deriveIdentity(fromHex(p.dataKey));
     derived.push(identity);
+    const random = fixed(`ML-DSA rnd: card of ${p.name}`);
     identities.push({
       ...p,
       kemSeed: toHex(identity.kemSeed),
       sigSeed: toHex(identity.sigSecret),
+      pqSeed: refHkdf(fromHex(p.dataKey), NO_SALT, 'cal/v1/share/mldsa', 32).toString('hex'),
+      pqSecretSha256: createHash('sha256').update(identity.pqSecret).digest('hex'),
+      ownKey: toHex(identity.ownKey),
       kemPublic: toBase64(identity.kemPublic),
       sigPublic: toBase64(identity.sigPublic),
-      card: await makeCard(identity, PROJECT, p.userId),
-      cardId: createHash('sha256').update(identity.kemPublic).update(identity.sigPublic).digest('hex'),
+      pqPublic: toBase64(identity.pqPublic),
+      random: random.toString('hex'),
+      card: await makeCard(identity, PROJECT, p.userId, random),
+      cardId: refCardId(identity.kemPublic, identity.sigPublic, identity.pqPublic).toString('hex'),
+      pqHash: createHash('sha256').update(identity.pqPublic).digest('hex'),
     });
   }
   const [owner, member] = derived;
   const ownerCard = await readCard(identities[0].card, PROJECT, OWNER);
   const memberCard = await readCard(identities[1].card, PROJECT, MEMBER);
   const number = await safetyNumber(ownerCard, memberCard);
-  const fingerprints = { owner: refFingerprint(OWNER, owner.kemPublic, owner.sigPublic), member: refFingerprint(MEMBER, member.kemPublic, member.sigPublic) };
+  const fingerprints = { owner: refFingerprint(OWNER, owner.kemPublic, owner.sigPublic, owner.pqPublic), member: refFingerprint(MEMBER, member.kemPublic, member.sigPublic, member.pqPublic) };
   expect(number).toBe([fingerprints.owner, fingerprints.member].sort().join(''));
 
   const cks = [0, 1, 2].map((g) => fixed(`calendar key: generation ${g}`));
@@ -454,15 +529,22 @@ async function generateSharing(ownerDataKey: string, ics: string, digestJson: st
   expect(toHex(await calendarIdKey(cks[0]))).toBe(idsKey);
   const rowIds = [objectRowLabel(SHARED_CALENDAR, '8d3f2c1e-5a7b-4c9d-9e1f-0a2b3c4d5e6f'), objectRowLabel(SHARED_CALENDAR, 'zażółć-gęślą@example.com')].map((label) => ({ label, rowId: refRowId(idsKey, label) }));
 
-  const place: GrantPlace = { projectId: PROJECT, calendarId: SHARED_CALENDAR, ownerId: OWNER, memberId: MEMBER };
-  const eseed = Buffer.concat([fixed('eseed: grant, first half'), fixed('eseed: grant, second half')]);
-  const grantSalt = fixed(`rowSalt: ${GRANT_ENVELOPE}`);
-  const grantText = await makeGrantWith(owner, place, memberCard, cks.map((k, g) => ({ g, k: Uint8Array.from(k) })), eseed, grantSalt);
-  const grant = JSON.parse(grantText) as { ct: string; w: string; sig: string };
-  const sharedSecret = Buffer.from(ml_kem768_x25519.decapsulate(fromBase64(grant.ct), member.kemSeed));
-  const grantPlaintext = refOpen(sharedSecret, 6, { projectId: PROJECT, scope: 'share', id: SHARED_CALENDAR, ownerId: MEMBER }, grant.w).toString('utf8');
-  const grantMessage = refGrantMessage(place, fromBase64(grant.ct), grant.w);
-  expect(refEdVerify(owner.sigPublic, grantMessage, grant.sig)).toBe(true);
+  const grantKeys = cks.map((k, g) => ({ g, k: Uint8Array.from(k) }));
+  const makeGrantVector = async (name: string, place: GrantPlace, to: ShareCard, toSeed: Uint8Array): Promise<GrantVector> => {
+    const eseed = Buffer.concat([fixed(`eseed: ${name}, first half`), fixed(`eseed: ${name}, second half`)]);
+    const rowSalt = fixed(`rowSalt: ${name === 'grant' ? GRANT_ENVELOPE : `${name}: the keys under its wrap key`}`);
+    const random = fixed(`ML-DSA rnd: ${name}`);
+    const text = await makeGrantWith(owner, place, to, grantKeys, eseed, rowSalt, random);
+    const grant = JSON.parse(text) as { ct: string; w: string; sig: string };
+    const sharedSecret = Buffer.from(ml_kem768_x25519.decapsulate(fromBase64(grant.ct), toSeed));
+    const wrapKey = place.memberId === place.ownerId ? refHkdf(sharedSecret, owner.ownKey, 'cal/v1/share/own-grant', 32) : sharedSecret;
+    const plaintext = refOpen(wrapKey, 6, { projectId: PROJECT, scope: 'share', id: place.calendarId, ownerId: place.memberId }, grant.w).toString('utf8');
+    const message = refGrantMessage(place, fromBase64(grant.ct), grant.w);
+    expect(refHybridVerify(owner.sigPublic, owner.pqPublic, message, grant.sig)).toBe(true);
+    return { place, generations: [0, 1, 2], eseed: eseed.toString('hex'), rowSalt: rowSalt.toString('hex'), sharedSecret: sharedSecret.toString('hex'), wrapKey: wrapKey.toString('hex'), plaintext, message: message.toString('hex'), random: random.toString('hex'), grant: text };
+  };
+  const grant = await makeGrantVector('grant', { projectId: PROJECT, calendarId: SHARED_CALENDAR, ownerId: OWNER, memberId: MEMBER }, memberCard, member.kemSeed);
+  const ownGrant = await makeGrantVector('own grant', { projectId: PROJECT, calendarId: SHARED_CALENDAR, ownerId: OWNER, memberId: OWNER }, ownerCard, owner.kemSeed);
 
   const roster: Roster = {
     c: SHARED_CALENDAR,
@@ -470,14 +552,16 @@ async function generateSharing(ownerDataKey: string, ics: string, digestJson: st
     n: 4,
     g: 2,
     members: [
-      { u: OWNER, r: 'w', s: identities[0].sigPublic, k: identities[0].cardId },
-      { u: MEMBER, r: 'w', s: identities[1].sigPublic, k: identities[1].cardId },
+      { u: OWNER, r: 'w', s: identities[0].sigPublic, q: identities[0].pqHash, k: identities[0].cardId },
+      { u: MEMBER, r: 'w', s: identities[1].sigPublic, q: identities[1].pqHash, k: identities[1].cardId },
     ],
-    former: [{ u: FORMER, s: refEdPublic(fixed('sig seed: former member')).toString('base64'), g: 1 }],
+    former: [{ u: FORMER, s: refEdPublic(fixed('sig seed: former member')).toString('base64'), q: createHash('sha256').update(refPqPublic(fixed('ML-DSA seed: former member'))).digest('hex'), g: 1 }],
     at: 1767600000000,
   };
-  const rosterText = await makeRoster(owner, PROJECT, roster);
+  const rosterRandom = fixed('ML-DSA rnd: roster');
+  const rosterText = await makeRoster(owner, PROJECT, roster, rosterRandom);
   const rosterMessage = refRosterMessage(PROJECT, (JSON.parse(rosterText) as { b: string }).b);
+  const tagKey = refHkdf(owner.ownKey, NO_SALT, 'cal/v1/share/own-roster', 32);
 
   const meta = JSON.stringify({
     name: 'Praca',
@@ -496,7 +580,8 @@ async function generateSharing(ownerDataKey: string, ics: string, digestJson: st
   ];
   const signatures: SignatureVector[] = [];
   for (const s of signed) {
-    signatures.push({ name: s.name, what: s.what, signer: s.signerId, place: s.place, content: s.content, message: refItemMessage(s.what, s.place, s.content).toString('hex'), signature: await signItem(s.signer, s.what, s.place, s.content) });
+    const random = fixed(`ML-DSA rnd: ${s.name}`);
+    signatures.push({ name: s.name, what: s.what, signer: s.signerId, place: s.place, content: s.content, message: refItemMessage(s.what, s.place, s.content).toString('hex'), random: random.toString('hex'), signature: await signItem(s.signer, s.what, s.place, s.content, random) });
   }
   const json = (value: unknown): Uint8Array => utf8(JSON.stringify(value));
 
@@ -506,11 +591,13 @@ async function generateSharing(ownerDataKey: string, ics: string, digestJson: st
       identities,
       safetyNumber: { a: OWNER, b: MEMBER, fingerprints, number },
       calendar: { calendarId: SHARED_CALENDAR, ownerId: OWNER, keys, idsKey, rowIds },
-      grant: { place, generations: [0, 1, 2], eseed: eseed.toString('hex'), rowSalt: grantSalt.toString('hex'), sharedSecret: sharedSecret.toString('hex'), plaintext: grantPlaintext, message: grantMessage.toString('hex'), grant: grantText },
-      roster: { roster, message: rosterMessage.toString('hex'), text: rosterText },
+      grant,
+      ownGrant,
+      roster: { roster, message: rosterMessage.toString('hex'), random: rosterRandom.toString('hex'), tagKey: tagKey.toString('hex'), text: rosterText },
       signatures,
     },
-    item: { key: keys[2].dataKey, rowId: rowIds[0].rowId, plaintext: json({ c: SHARED_CALENDAR, d: ics, a: MEMBER, s: signatures[0].signature }) },
+    // The member is not the owner: the row carries the member's ML-DSA key, which the roster names by its hash.
+    item: { key: keys[2].dataKey, rowId: rowIds[0].rowId, plaintext: json({ c: SHARED_CALENDAR, d: ics, a: MEMBER, s: signatures[0].signature, q: signerKeyText(member) }) },
     digest: { key: keys[2].reminderKey, plaintext: json({ m: digestJson, a: OWNER, s: signatures[2].signature }) },
   };
 }
@@ -616,7 +703,7 @@ async function generate(): Promise<VectorFile> {
     {
       name: GRANT_ENVELOPE,
       kind: 6,
-      key: grant.sharedSecret,
+      key: grant.wrapKey,
       context: { projectId: PROJECT, scope: 'share', id: SHARED_CALENDAR, ownerId: MEMBER },
       plaintext: utf8(grant.plaintext),
     },
@@ -798,31 +885,48 @@ describe.skipIf(WRITE)('vectors.json', () => {
       const dataKey = fromHex(v.dataKey);
       expect(refHkdf(dataKey, NO_SALT, 'cal/v1/share/kem', 32).toString('hex'), v.name).toBe(v.kemSeed);
       expect(refHkdf(dataKey, NO_SALT, 'cal/v1/share/sig', 32).toString('hex'), v.name).toBe(v.sigSeed);
+      expect(refHkdf(dataKey, NO_SALT, 'cal/v1/share/mldsa', 32).toString('hex'), v.name).toBe(v.pqSeed);
+      expect(refHkdf(dataKey, NO_SALT, 'cal/v1/share/own', 32).toString('hex'), v.name).toBe(v.ownKey);
       expect(refEdPublic(fromHex(v.sigSeed)).toString('base64'), v.name).toBe(v.sigPublic);
+      // OpenSSL's ML-DSA-65 makes the same key pair from the seed.
+      expect(refPqPublic(fromHex(v.pqSeed)).toString('base64'), v.name).toBe(v.pqPublic);
       expect(toBase64(ml_kem768_x25519.keygen(fromHex(v.kemSeed)).publicKey), v.name).toBe(v.kemPublic);
       const identity = await deriveIdentity(await crypto.subtle.importKey('raw', dataKey, 'HKDF', false, ['deriveBits']));
-      expect({ kemSeed: toHex(identity.kemSeed), sigSeed: toHex(identity.sigSecret), kemPublic: toBase64(identity.kemPublic), sigPublic: toBase64(identity.sigPublic) }).toEqual({
-        kemSeed: v.kemSeed,
-        sigSeed: v.sigSeed,
-        kemPublic: v.kemPublic,
-        sigPublic: v.sigPublic,
-      });
-      expect(await makeCard(identity, s.projectId, v.userId)).toBe(v.card);
-      const card = JSON.parse(v.card) as { v: number; u: string; k: string; s: string; p: string };
-      expect(card).toEqual({ v: 1, u: v.userId, k: v.kemPublic, s: v.sigPublic, p: card.p });
+      expect({
+        kemSeed: toHex(identity.kemSeed),
+        sigSeed: toHex(identity.sigSecret),
+        ownKey: toHex(identity.ownKey),
+        pqSecretSha256: createHash('sha256').update(identity.pqSecret).digest('hex'),
+        kemPublic: toBase64(identity.kemPublic),
+        sigPublic: toBase64(identity.sigPublic),
+        pqPublic: toBase64(identity.pqPublic),
+      }).toEqual({ kemSeed: v.kemSeed, sigSeed: v.sigSeed, ownKey: v.ownKey, pqSecretSha256: v.pqSecretSha256, kemPublic: v.kemPublic, sigPublic: v.sigPublic, pqPublic: v.pqPublic });
+      expect(await makeCard(identity, s.projectId, v.userId, fromHex(v.random))).toBe(v.card);
+      const card = JSON.parse(v.card) as { v: number; u: string; k: string; s: string; q: string; p: string };
+      expect(card).toEqual({ v: 2, u: v.userId, k: v.kemPublic, s: v.sigPublic, q: v.pqPublic, p: card.p });
       const kemPublic = fromBase64(v.kemPublic);
       const sigPublic = fromBase64(v.sigPublic);
-      expect(refEdSign(fromHex(v.sigSeed), refCardMessage(s.projectId, v.userId, kemPublic, sigPublic))).toBe(card.p);
-      expect(createHash('sha256').update(kemPublic).update(sigPublic).digest('hex')).toBe(v.cardId);
-      expect((await readCard(v.card, s.projectId, v.userId)).id).toBe(v.cardId);
+      const pqPublic = fromBase64(v.pqPublic);
+      const message = refCardMessage(s.projectId, v.userId, kemPublic, sigPublic, pqPublic);
+      expect(refHybridVerify(sigPublic, pqPublic, message, card.p), v.name).toBe(true);
+      // The Ed25519 half is RFC 8032's, deterministic.
+      expect(Buffer.from(card.p, 'base64').subarray(0, 64).toString('base64')).toBe(refEdSign(fromHex(v.sigSeed), Buffer.concat([HYBRID_LABEL, message])));
+      expect(refCardId(kemPublic, sigPublic, pqPublic).toString('hex')).toBe(v.cardId);
+      expect(createHash('sha256').update(pqPublic).digest('hex')).toBe(v.pqHash);
+      const read = await readCard(v.card, s.projectId, v.userId);
+      expect([read.id, read.pqHash]).toEqual([v.cardId, v.pqHash]);
+      // A card signed by node:crypto alone (both halves, ML-DSA hedged by OpenSSL) is read as well.
+      const theirs = JSON.stringify({ ...card, p: refHybridSign(fromHex(v.sigSeed), fromHex(v.pqSeed), message) });
+      expect(theirs).not.toBe(v.card);
+      expect((await readCard(theirs, s.projectId, v.userId)).id).toBe(v.cardId);
     }
   });
 
   it('reproduces the safety number', async () => {
     const s = vectors.sharing;
     const [owner, member] = await Promise.all(s.identities.map((i) => readCard(i.card, s.projectId, i.userId)));
-    expect(refFingerprint(owner.userId, owner.kemPublic, owner.sigPublic)).toBe(s.safetyNumber.fingerprints.owner);
-    expect(refFingerprint(member.userId, member.kemPublic, member.sigPublic)).toBe(s.safetyNumber.fingerprints.member);
+    expect(refFingerprint(owner.userId, owner.kemPublic, owner.sigPublic, owner.pqPublic)).toBe(s.safetyNumber.fingerprints.owner);
+    expect(refFingerprint(member.userId, member.kemPublic, member.sigPublic, member.pqPublic)).toBe(s.safetyNumber.fingerprints.member);
     expect(s.safetyNumber.number).toBe([s.safetyNumber.fingerprints.owner, s.safetyNumber.fingerprints.member].sort().join(''));
     expect(await safetyNumber(owner, member)).toBe(s.safetyNumber.number);
     expect(await safetyNumber(member, owner)).toBe(s.safetyNumber.number);
@@ -844,28 +948,39 @@ describe.skipIf(WRITE)('vectors.json', () => {
     for (const r of c.rowIds) expect(refRowId(c.idsKey, r.label)).toBe(r.rowId);
   });
 
-  it('reproduces the grant from its fixed randomness, and the member opens it', async () => {
+  it('reproduces the grants from their fixed randomness, and the member (or the owner) opens them', async () => {
     const s = vectors.sharing;
-    const g = s.grant;
     const [ownerVector, memberVector] = s.identities;
     const owner = await deriveIdentity(fromHex(ownerVector.dataKey));
     const member = await deriveIdentity(fromHex(memberVector.dataKey));
     const ownerCard = await readCard(ownerVector.card, s.projectId, ownerVector.userId);
     const memberCard = await readCard(memberVector.card, s.projectId, memberVector.userId);
-    const keys = s.calendar.keys.filter((k) => g.generations.includes(k.g)).map((k) => ({ g: k.g, k: fromHex(k.ck) }));
-    expect(await makeGrantWith(owner, g.place, memberCard, keys, fromHex(g.eseed), fromHex(g.rowSalt))).toBe(g.grant);
-    const grant = JSON.parse(g.grant) as { v: number; c: string; o: string; m: string; ct: string; w: string; sig: string };
-    expect(Object.keys(grant)).toEqual(['v', 'c', 'o', 'm', 'ct', 'w', 'sig']);
-    expect({ c: grant.c, o: grant.o, m: grant.m }).toEqual({ c: g.place.calendarId, o: g.place.ownerId, m: g.place.memberId });
-    // The decapsulation with the member's seed gives the stored shared secret, which opens w.
-    expect(toHex(ml_kem768_x25519.decapsulate(fromBase64(grant.ct), fromHex(memberVector.kemSeed)))).toBe(g.sharedSecret);
-    const ctx: Context = { projectId: s.projectId, scope: 'share', id: g.place.calendarId, ownerId: g.place.memberId };
-    expect(refOpen(fromHex(g.sharedSecret), 6, ctx, grant.w).toString('utf8')).toBe(g.plaintext);
-    expect(JSON.parse(g.plaintext)).toEqual({ v: 1, c: g.place.calendarId, o: g.place.ownerId, keys: keys.map((k) => ({ g: k.g, k: toBase64(k.k) })) });
-    expect(refGrantMessage(g.place, fromBase64(grant.ct), grant.w).toString('hex')).toBe(g.message);
-    expect(refEdVerify(ownerCard.sigPublic, fromHex(g.message), grant.sig)).toBe(true);
-    const opened = await openGrant(member, g.grant, g.place, ownerCard);
-    expect(opened.map((k) => ({ g: k.g, k: toHex(k.k) }))).toEqual(keys.map((k) => ({ g: k.g, k: toHex(k.k) })));
+    for (const [g, to, toVector, toCard] of [
+      [s.grant, member, memberVector, memberCard],
+      [s.ownGrant, owner, ownerVector, ownerCard],
+    ] as const) {
+      const keys = s.calendar.keys.filter((k) => g.generations.includes(k.g)).map((k) => ({ g: k.g, k: fromHex(k.ck) }));
+      expect(await makeGrantWith(owner, g.place, toCard, keys, fromHex(g.eseed), fromHex(g.rowSalt), fromHex(g.random))).toBe(g.grant);
+      const grant = JSON.parse(g.grant) as { v: number; c: string; o: string; m: string; ct: string; w: string; sig: string };
+      expect(Object.keys(grant)).toEqual(['v', 'c', 'o', 'm', 'ct', 'w', 'sig']);
+      expect({ v: grant.v, c: grant.c, o: grant.o, m: grant.m }).toEqual({ v: 2, c: g.place.calendarId, o: g.place.ownerId, m: g.place.memberId });
+      // The decapsulation with the member's seed gives the stored shared secret; the wrap key opens w.
+      expect(toHex(ml_kem768_x25519.decapsulate(fromBase64(grant.ct), fromHex(toVector.kemSeed)))).toBe(g.sharedSecret);
+      const own = g.place.memberId === g.place.ownerId;
+      expect(g.wrapKey).toBe(own ? refHkdf(fromHex(g.sharedSecret), fromHex(ownerVector.ownKey), 'cal/v1/share/own-grant', 32).toString('hex') : g.sharedSecret);
+      const ctx: Context = { projectId: s.projectId, scope: 'share', id: g.place.calendarId, ownerId: g.place.memberId };
+      expect(refOpen(fromHex(g.wrapKey), 6, ctx, grant.w).toString('utf8')).toBe(g.plaintext);
+      if (own) expect(() => refOpen(fromHex(g.sharedSecret), 6, ctx, grant.w)).toThrow();
+      expect(JSON.parse(g.plaintext)).toEqual({ v: 2, c: g.place.calendarId, o: g.place.ownerId, keys: keys.map((k) => ({ g: k.g, k: toBase64(k.k) })) });
+      expect(refGrantMessage(g.place, fromBase64(grant.ct), grant.w).toString('hex')).toBe(g.message);
+      expect(refHybridVerify(ownerCard.sigPublic, ownerCard.pqPublic, fromHex(g.message), grant.sig)).toBe(true);
+      const opened = await openGrant(to, g.grant, g.place, ownerCard);
+      expect(opened.map((k) => ({ g: k.g, k: toHex(k.k) }))).toEqual(keys.map((k) => ({ g: k.g, k: toHex(k.k) })));
+    }
+    // The grant to the member signed by node:crypto alone opens too.
+    const outer = JSON.parse(s.grant.grant) as Record<string, string>;
+    const theirs = JSON.stringify({ ...outer, sig: refHybridSign(fromHex(ownerVector.sigSeed), fromHex(ownerVector.pqSeed), fromHex(s.grant.message)) });
+    expect((await openGrant(member, theirs, s.grant.place, ownerCard)).map((k) => k.g)).toEqual([0, 1, 2]);
   });
 
   it('reproduces the roster and the author signatures', async () => {
@@ -873,22 +988,31 @@ describe.skipIf(WRITE)('vectors.json', () => {
     const owner = await deriveIdentity(fromHex(s.identities[0].dataKey));
     const member = await deriveIdentity(fromHex(s.identities[1].dataKey));
     const ownerCard = await readCard(s.identities[0].card, s.projectId, OWNER);
-    expect(await makeRoster(owner, s.projectId, s.roster.roster)).toBe(s.roster.text);
-    const outer = JSON.parse(s.roster.text) as { b: string; sig: string };
-    expect(JSON.parse(outer.b)).toEqual({ v: 1, ...s.roster.roster });
+    expect(await makeRoster(owner, s.projectId, s.roster.roster, fromHex(s.roster.random))).toBe(s.roster.text);
+    const outer = JSON.parse(s.roster.text) as { b: string; sig: string; own: string };
+    expect(Object.keys(outer)).toEqual(['b', 'sig', 'own']);
+    expect(JSON.parse(outer.b)).toEqual({ v: 2, ...s.roster.roster });
     expect(refRosterMessage(s.projectId, outer.b).toString('hex')).toBe(s.roster.message);
-    expect(refEdVerify(ownerCard.sigPublic, fromHex(s.roster.message), outer.sig)).toBe(true);
-    expect(await readRoster(s.roster.text, { projectId: s.projectId, calendarId: s.roster.roster.c, ownerId: OWNER, ownerCard })).toEqual(s.roster.roster);
-    const seeds: Record<string, ShareIdentity> = { [OWNER]: owner, [MEMBER]: member };
+    expect(refHybridVerify(ownerCard.sigPublic, ownerCard.pqPublic, fromHex(s.roster.message), outer.sig)).toBe(true);
+    expect(refHkdf(fromHex(s.identities[0].ownKey), NO_SALT, 'cal/v1/share/own-roster', 32).toString('hex')).toBe(s.roster.tagKey);
+    expect(createHmac('sha256', fromHex(s.roster.tagKey)).update(fromHex(s.roster.message)).digest('base64')).toBe(outer.own);
+    const expectation = { projectId: s.projectId, calendarId: s.roster.roster.c, ownerId: OWNER, ownerCard };
+    expect(await readRoster(s.roster.text, expectation)).toEqual(s.roster.roster);
+    expect(await readRoster(s.roster.text, { ...expectation, ownKey: owner.ownKey })).toEqual(s.roster.roster);
+    const seeds: Record<string, { identity: ShareIdentity; vector: IdentityVector }> = { [OWNER]: { identity: owner, vector: s.identities[0] }, [MEMBER]: { identity: member, vector: s.identities[1] } };
     for (const v of s.signatures) {
+      const { identity, vector } = seeds[v.signer];
       expect(refItemMessage(v.what, v.place, v.content).toString('hex'), v.name).toBe(v.message);
-      expect(await signItem(seeds[v.signer], v.what, v.place, v.content), v.name).toBe(v.signature);
-      expect(refEdSign(seeds[v.signer].sigSecret, fromHex(v.message)), v.name).toBe(v.signature);
-      await verifyItem(seeds[v.signer].sigPublic, v.what, v.place, v.content, v.signature);
+      expect(await signItem(identity, v.what, v.place, v.content, fromHex(v.random)), v.name).toBe(v.signature);
+      expect(refHybridVerify(fromBase64(vector.sigPublic), fromBase64(vector.pqPublic), fromHex(v.message), v.signature), v.name).toBe(true);
+      await verifyItem({ sigPublic: identity.sigPublic, pqHash: vector.pqHash }, v.what, v.place, v.content, v.signature, vector.pqPublic);
+      // Signed by node:crypto alone: the same.
+      const theirs = refHybridSign(fromHex(vector.sigSeed), fromHex(vector.pqSeed), fromHex(v.message));
+      await verifyItem({ sigPublic: identity.sigPublic, pqPublic: identity.pqPublic }, v.what, v.place, v.content, theirs);
     }
-    // The shared rows among the envelope vectors carry these signatures.
+    // The shared rows among the envelope vectors carry these signatures, and the member's row its ML-DSA key.
     const item = vectors.envelopes.find((v) => v.context.scope === 'sharedObjects')!;
-    expect(JSON.parse(Buffer.from(item.plaintext, 'base64').toString('utf8'))).toMatchObject({ c: s.calendar.calendarId, a: MEMBER, s: s.signatures[0].signature, d: s.signatures[0].content });
+    expect(JSON.parse(Buffer.from(item.plaintext, 'base64').toString('utf8'))).toEqual({ c: s.calendar.calendarId, d: s.signatures[0].content, a: MEMBER, s: s.signatures[0].signature, q: s.identities[1].pqPublic });
     const digestRow = vectors.envelopes.find((v) => v.context.scope === 'sharedReminders')!;
     expect(JSON.parse(Buffer.from(digestRow.plaintext, 'base64').toString('utf8'))).toEqual({ m: s.signatures[2].content, a: OWNER, s: s.signatures[2].signature });
     expect(digestRow.key).toBe(s.calendar.keys[2].reminderKey);

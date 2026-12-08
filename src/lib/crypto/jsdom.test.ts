@@ -23,6 +23,7 @@ import {
   seal,
   sealJson,
   signItem,
+  signerKeyText,
   toHex,
   utf8,
   verifyItem,
@@ -58,7 +59,7 @@ describe('in a DOM environment', () => {
     const data = (await calendarKeys(keys[0].k)).data;
     expect(await openJson(data, 1, ctx, await sealJson(data, 1, ctx, { a: 1 }, 4), 4)).toEqual({ a: 1 });
     const signed = { projectId: 'calendar', calendarId: place.calendarId, rowId: ctx.id, generation: 4 };
-    await verifyItem(memberCard.sigPublic, 'item', signed, 'ICS', await signItem(member, 'item', signed, 'ICS'));
+    await verifyItem({ sigPublic: memberCard.sigPublic, pqHash: memberCard.pqHash }, 'item', signed, 'ICS', await signItem(member, 'item', signed, 'ICS'), signerKeyText(member));
   });
 
   it('derives keys, with Argon2 on this thread because there is no Worker', { timeout: 30_000 }, async () => {
