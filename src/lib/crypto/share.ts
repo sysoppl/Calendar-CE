@@ -90,7 +90,7 @@
 // audited independently; and `@noble/post-quantum` (ML-KEM-768, the X-Wing
 // combiner and ML-DSA-65), which has not been audited independently yet
 // (only by its own author, as its README says) and is not constant-time.
-import { concat, fromBase64, fromHex, toBase64, toHex, utf8, wipe, type Bytes } from './encoding';
+import { concat, fromBase64, fromHex, fromUtf8, toBase64, toHex, utf8, wipe, type Bytes } from './encoding';
 import { KIND, MAX_KEY_GENERATION, openJson, sealWithSalt, type Context } from './envelope';
 import { CryptoError } from './errors';
 import { equalBytes, hkdf, hkdfKey, hmac, hmacKey, randomBytes, sha256 } from './primitives';
@@ -865,10 +865,13 @@ export async function readRoster(text: string, expect: RosterExpectation): Promi
   const signature = bytesOf(outer.sig, SIGNATURE_LENGTH, 'signature of the roster');
   const tag = bytesOf(outer.own, TAG_LENGTH, 'tag of the roster');
   if (expect.ownerCard.userId !== expect.ownerId) throw authError('The card is not the owner\'s');
-  const message = rosterMessage(expect.projectId, utf8(outer.b));
+  const signed = utf8(outer.b);
+  const message = rosterMessage(expect.projectId, signed);
   if (expect.ownKey !== undefined && !equalBytes(await rosterTag(expect.ownKey, message), tag)) throw authError('The roster was not made by this account');
   await verifySignature(expect.ownerCard, message, signature, 'roster');
-  const body = parseObject(outer.b, MAX_ROSTER_LENGTH, ['v', 'c', 'o', 'n', 'g', 'members', 'former', 'at'], 'roster');
+  // What is read is the bytes that were signed, decoded again, not the text handed in: a text with an unpaired
+  // surrogate encodes as one with U+FFFD in its place, so two different texts would share one signature.
+  const body = parseObject(fromUtf8(signed), MAX_ROSTER_LENGTH, ['v', 'c', 'o', 'n', 'g', 'members', 'former', 'at'], 'roster');
   const roster = checkRoster(body as unknown as Roster);
   if (roster.c !== expect.calendarId || roster.o !== expect.ownerId) throw authError('The roster is for another calendar or owner');
   if (expect.minVersion !== undefined && roster.n < expect.minVersion) throw authError('The roster is older than one already seen');

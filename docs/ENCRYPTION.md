@@ -310,7 +310,9 @@ People are named by the hash of their ML-DSA key, not the key: the keys themselv
 the largest roster some 204 000 characters. A value they write carries the key (below).
 
 A reader checks the owner's signature (both halves) with the owner's remembered card; on the owner's own devices, for
-a calendar of their own, it checks the tag with the account's own key as well. Then it checks that the roster is for
+a calendar of their own, it checks the tag with the account's own key as well. It reads the body from exactly the
+bytes it checked, decoded again, not from the text it was handed: a text with an unpaired surrogate encodes like one
+with U+FFFD in its place, so the two would share a signature. Then it checks that the roster is for
 this calendar and this owner, and refuses one whose version is lower than the highest it has seen for that calendar
 and owner. A roster that names the owner among `members` or `former` is refused, however it is signed: the owner's
 values verify with the owner's card alone.

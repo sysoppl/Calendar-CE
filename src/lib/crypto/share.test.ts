@@ -647,6 +647,20 @@ describe('rosters', () => {
     }
   });
 
+  it('are read from exactly the bytes that were signed, not from another text of the same bytes', async () => {
+    // A member id with U+FFFD: a text with an unpaired surrogate in its place encodes to the same bytes, so the
+    // signature holds for both texts; what is read has to be what the owner signed.
+    const odd = { ...roster, members: [{ ...entry(member.card, 'r'), u: `${MEMBER}\ufffd` }] };
+    const text = await makeRoster(owner.identity, PROJECT, odd);
+    const outer = JSON.parse(text) as { b: string; sig: string; own: string };
+    const swapped = JSON.stringify({ ...outer, b: outer.b.replace('\ufffd', '\ud800') });
+    expect(JSON.parse(swapped).b).not.toBe(outer.b);
+    expect(utf8((JSON.parse(swapped) as { b: string }).b)).toEqual(utf8(outer.b));
+    const read = await readRoster(swapped, expectation);
+    expect(read.members[0].u).toBe(`${MEMBER}\ufffd`);
+    expect(read).toEqual(await readRoster(text, expectation));
+  });
+
   it('are refused when malformed or too large', async () => {
     const text = await makeRoster(owner.identity, PROJECT, roster);
     expect(await codeOf(readRoster('{}', expectation))).toBe('format');
