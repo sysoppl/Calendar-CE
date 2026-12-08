@@ -644,9 +644,9 @@ What each protection rests on, and what a break would open.
   updates rest on classical signatures too: the store's signing and Android's package signature.
 - **A symmetric break has no second layer behind it.** AES-256-GCM is the only cipher. The envelope header carries a
   version and a suite byte, so a second suite can be introduced, and apps after 1.15.2 recognise key material of a
-  suite they don't know and answer "update required" instead of "wrong password". The rest isn't built: the account key
-  isn't rotated and stored data isn't re-encrypted, and copies of old ciphertext, such as backups, would stay
-  readable under the old suite. The format is ready for a second suite; the migration to one is not.
+  suite they don't know: where nothing else opens, they answer "update required" instead of "wrong password". The rest
+  isn't built: the account key isn't rotated and stored data isn't re-encrypted, and copies of old ciphertext, such as
+  backups, would stay readable under the old suite. The format is ready for a second suite; the migration to one is not.
 - **CalDAV accounts aren't end-to-end encrypted,** in either edition. Passwords and events go to the CalDAV server
   over TLS, so they depend on that server's TLS.
 - **Sharing:** what a break of one or two of its primitives would open is listed under
