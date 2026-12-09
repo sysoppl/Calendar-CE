@@ -19,8 +19,9 @@ import okhttp3.Route;
 
 /**
  * Keeps a password off the internet in clear: a request over plain http that
- * carries an Authorization header goes only to a server on the private
- * network. As the web app's proxy decides it (server/davProxy.mjs): an IP
+ * carries an Authorization header, or comes from a client that holds a
+ * password ({@link #holdsPassword}: a first try that goes without it, as
+ * DavAuth makes over http), goes only to a server on the private network. As the web app's proxy decides it (server/davProxy.mjs): an IP
  * address must be a private or loopback one, a name a local one (a single
  * label, {@code .local}, {@code .lan}, {@code .home.arpa} and the like), and
  * any other name counts by the address the connection was made to. A request
@@ -49,8 +50,24 @@ public final class CleartextPassword {
         return builder.addInterceptor(CleartextPassword::beforeConnecting).addNetworkInterceptor(CleartextPassword::onTheConnection);
     }
 
+    /** The mark of {@link #holdsPassword}: a request tag, which never leaves the app. */
+    public static final class HoldsPassword {
+        static final HoldsPassword MARK = new HoldsPassword();
+
+        private HoldsPassword() {}
+    }
+
+    /**
+     * {@code builder} marked as coming from a client that holds a password, whether or not this
+     * request carries it: over plain http it is checked like one with an Authorization header,
+     * so that nothing of such an account goes to a public host. Only a tag, never sent.
+     */
+    public static Request.Builder holdsPassword(Request.Builder builder) {
+        return builder.tag(HoldsPassword.class, HoldsPassword.MARK);
+    }
+
     private static boolean carriesPassword(Request request) {
-        return !request.isHttps() && request.header("Authorization") != null;
+        return !request.isHttps() && (request.header("Authorization") != null || request.tag(HoldsPassword.class) != null);
     }
 
     /** An IP address that is not private is refused without connecting to it. */
@@ -74,6 +91,18 @@ public final class CleartextPassword {
             if (!mayCarryPassword(request.url(), direct && socket != null ? socket.getAddress() : null)) throw new IOException(REFUSED);
         }
         return chain.proceed(request);
+    }
+
+    /**
+     * Whether a plain-http request to {@code url} could never carry a password,
+     * wherever the name leads: a public IP address. A client that would first
+     * ask such a server without credentials (Digest, DavAuth) refuses at once
+     * instead, as the guard does before connecting.
+     */
+    public static boolean refusesOutright(HttpUrl url) {
+        if (url.isHttps()) return false;
+        InetAddress literal = literal(url.host());
+        return literal != null && !isPrivate(literal);
     }
 
     /**

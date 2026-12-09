@@ -54,6 +54,7 @@ public final class RawServer implements Closeable {
                 if (in.read() == -1) break;
             }
             requests.add(lines[0]);
+            heads.add(lines);
             return lines[0];
         }
 
@@ -70,6 +71,18 @@ public final class RawServer implements Closeable {
     private final ServerSocket socket;
     /** The first line of every request read, from every connection, in order. */
     public final List<String> requests = Collections.synchronizedList(new ArrayList<>());
+    /** Every request's lines up to the body (ISO-8859-1, a character per byte), in the same order. */
+    public final List<String[]> heads = Collections.synchronizedList(new ArrayList<>());
+
+    /** The value of {@code name} in the i-th request read, or null. */
+    public String header(int i, String name) {
+        String[] lines = heads.get(i);
+        for (int j = 1; j < lines.length; j++) {
+            int colon = lines[j].indexOf(':');
+            if (colon > 0 && lines[j].substring(0, colon).equalsIgnoreCase(name)) return lines[j].substring(colon + 1).trim();
+        }
+        return null;
+    }
 
     /** The i-th script handles the i-th connection; any connection beyond them is closed at once. */
     public RawServer(Script... scripts) throws IOException {

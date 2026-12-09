@@ -167,7 +167,11 @@ public class ReminderSyncWorker extends Worker {
     }
 
     interface CalendarSources {
-        CalendarSource open(String username, String password);
+        /**
+         * {@code account}: the calendar's account (its {@code account} in the sync configuration);
+         * {@code digest}: the account signs in with Digest (its {@code auth} there).
+         */
+        CalendarSource open(String account, String username, String password, boolean digest);
     }
 
     /**
@@ -189,7 +193,7 @@ public class ReminderSyncWorker extends Worker {
             if (cal == null || !cal.optBoolean("visible", true) || cal.optString("url").isEmpty()) continue;
             String key = cal.optString("key");
             try {
-                CalendarSource source = sources.open(cal.optString("username"), cal.optString("password"));
+                CalendarSource source = sources.open(cal.optString("account"), cal.optString("username"), cal.optString("password"), "digest".equals(cal.optString("auth")));
                 List<Reminder> reminders = new ArrayList<>();
                 boolean expanded = true;
                 JSONArray comps = cal.optJSONArray("components");
