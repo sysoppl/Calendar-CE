@@ -128,4 +128,82 @@ public class CleartextPasswordTest {
             }
         }
     }
+
+    @Test(timeout = 10000)
+    public void aClientThatHoldsAPasswordSendsNothingToAPublicHostEvenWithoutIt() throws Exception {
+        // A first try without credentials (DavAuth over plain http), marked: checked like one with the password.
+        Request literal = CleartextPassword.holdsPassword(new Request.Builder()).url("http://93.184.215.14:9/dav/").build();
+        try (Response res = guarded().newCall(literal).execute()) {
+            fail("Sent: " + res.code());
+        } catch (IOException expected) {
+            assertEquals(CleartextPassword.REFUSED, expected.getMessage());
+        }
+        RawServer.Script answer = c -> {
+            c.readRequest();
+            c.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+        };
+        try (RawServer server = new RawServer(answer, answer)) {
+            int port = HttpUrl.parse(server.url("/")).port();
+            // A public name (resolved to a public address, the connection made to the test's server): nothing is written.
+            OkHttpClient publicName = CleartextPassword.guard(new OkHttpClient.Builder())
+                .dns(host -> Collections.singletonList(InetAddress.getByAddress(host, new byte[] {93, (byte) 184, (byte) 215, 14})))
+                .socketFactory(new LoopbackSockets())
+                .build();
+            Request named = CleartextPassword.holdsPassword(new Request.Builder()).url("http://dav.example.org:" + port + "/cal/").build();
+            try (Response res = publicName.newCall(named).execute()) {
+                fail("Sent: " + res.code());
+            } catch (IOException expected) {
+                assertEquals(CleartextPassword.REFUSED, expected.getMessage());
+            }
+            assertTrue(server.requests.isEmpty());
+            // To the private network it goes, and the mark (a tag) is nowhere in what is sent.
+            OkHttpClient privateName = CleartextPassword.guard(new OkHttpClient.Builder())
+                .dns(host -> Collections.singletonList(InetAddress.getLoopbackAddress()))
+                .build();
+            try (Response res = privateName.newCall(CleartextPassword.holdsPassword(new Request.Builder()).url("http://dav.example.org:" + port + "/cal/").build()).execute()) {
+                assertEquals("ok", res.body().string());
+            }
+            assertEquals(1, server.requests.size());
+            for (String line : server.heads.get(0)) {
+                String l = line.toLowerCase(java.util.Locale.ROOT);
+                assertFalse(line, l.contains("holds") || l.contains("password") || l.startsWith("authorization:"));
+            }
+        }
+    }
+
+    /** Sockets that connect to the loopback address whatever address they are asked for (the port is kept). */
+    private static final class LoopbackSockets extends javax.net.SocketFactory {
+        private final javax.net.SocketFactory real = javax.net.SocketFactory.getDefault();
+
+        @Override
+        public java.net.Socket createSocket() {
+            return new java.net.Socket() {
+                @Override
+                public void connect(java.net.SocketAddress endpoint, int timeout) throws IOException {
+                    InetSocketAddress to = (InetSocketAddress) endpoint;
+                    super.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), to.getPort()), timeout);
+                }
+            };
+        }
+
+        @Override
+        public java.net.Socket createSocket(String host, int port) throws IOException {
+            return real.createSocket(InetAddress.getLoopbackAddress(), port);
+        }
+
+        @Override
+        public java.net.Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
+            return real.createSocket(InetAddress.getLoopbackAddress(), port, localHost, localPort);
+        }
+
+        @Override
+        public java.net.Socket createSocket(InetAddress host, int port) throws IOException {
+            return real.createSocket(InetAddress.getLoopbackAddress(), port);
+        }
+
+        @Override
+        public java.net.Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+            return real.createSocket(InetAddress.getLoopbackAddress(), port, localAddress, localPort);
+        }
+    }
 }

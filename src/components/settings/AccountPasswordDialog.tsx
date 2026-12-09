@@ -57,7 +57,7 @@ export function AccountPasswordDialog({ account, onClose, onSaved }: { account: 
     setRejected(false);
     setError(null);
     try {
-      await discoverCalDav({ serverUrl: account.serverUrl ?? account.homeUrl ?? '', username: account.username ?? '', password, useProxy: account.useProxy });
+      await discoverCalDav({ id: account.id, serverUrl: account.serverUrl ?? account.homeUrl ?? '', username: account.username ?? '', password, useProxy: account.useProxy, davAuth: account.davAuth });
       if (!open.current) return;
       // Removed meanwhile: there is nothing left to save it for.
       if (!useData.getState().accounts.some((a) => a.id === account.id)) return onClose();

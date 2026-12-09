@@ -46,6 +46,16 @@ public class DavHttpClientTest {
             } catch (IOException expected) {
                 assertEquals(CleartextPassword.REFUSED, expected.getMessage());
             }
+            // A first try without it from a client that holds one (DavHttpPlugin, option "credentials"): nothing goes either.
+            Request marked = CleartextPassword.holdsPassword(new Request.Builder())
+                .url("http://93.184.215.14:9/dav/")
+                .method(method, RequestBody.create(new byte[0], XML))
+                .build();
+            try (Response res = DavHttpClient.execute(marked)) {
+                fail("Sent: " + res.code());
+            } catch (IOException expected) {
+                assertEquals(CleartextPassword.REFUSED, expected.getMessage());
+            }
         }
         // The loopback address (as a LAN server's) gets it.
         try (RawServer server = new RawServer(c -> {

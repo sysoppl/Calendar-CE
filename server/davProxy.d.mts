@@ -4,6 +4,14 @@ export const PROXY_PATH: string;
 export const TARGET_HEADER: string;
 export const PROXY_ERROR_HEADER: string;
 export const PROXY_RELAY_HEADER: string;
+/** The DAV server's WWW-Authenticate as the proxy relays it (under its own name the browser would show a sign-in dialog). */
+export const AUTHENTICATE_HEADER: string;
+/** Sent by the app with every request of a client that holds a password; over plain http such a request goes only to the private network. Never forwarded. */
+export const CREDENTIALS_HEADER: string;
+/** The challenges of a WWW-Authenticate value, read as the client reads them (src/lib/dav/auth.ts). */
+export function parseChallenges(header: string | null | undefined): { scheme: string; params: Map<string, string>; token68?: string }[];
+/** The Digest challenge the client answers (its choice), whose `stale` the auth-failure count goes by. */
+export function chosenDigest(header: string | null | undefined): { scheme: string; params: Map<string, string>; token68?: string } | undefined;
 export function hostAllowed(hostname: string, allowList: string[]): boolean;
 export function isPrivateAddress(address: string): boolean;
 /** An IP address, a name without a dot or one under a local-only suffix: an exact listing of it may open private networks. */

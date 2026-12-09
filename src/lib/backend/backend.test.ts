@@ -18,7 +18,7 @@ async function load(handler: (req: DavRequest) => Answer | undefined = () => und
     log.push(req);
     const r = handler(req) ?? { status: 404 };
     const headers = new Headers(r.headers);
-    return { status: r.status, headers, body: r.body ?? '', location: headers.get('location') ?? undefined };
+    return { status: r.status, headers, body: r.body ?? '', location: headers.get('location') ?? undefined, authenticate: headers.get('www-authenticate') ?? undefined };
   };
   vi.resetModules();
   vi.doMock('@/lib/platform', () => ({ isNative: false, transportFor: () => transport }));
@@ -106,6 +106,15 @@ describe('toBackendError', () => {
     expect(toBackendError(new DavNetworkError('Could not reach dav.example.com'))).toMatchObject({ code: 'network', message: 'Could not reach dav.example.com' });
   });
 
+  it('maps a refused way of signing in apart from a wrong password, so the password is not asked for again', async () => {
+    const { toBackendError } = await load();
+    const { DavAuthRefused } = await import('@/lib/dav/auth');
+    for (const reason of ['unsupported', 'downgrade', 'unreadable'] as const) {
+      const err = new DavAuthRefused(reason, 'dav.example.com');
+      expect(toBackendError(err)).toMatchObject({ code: 'forbidden', status: 401, message: err.message });
+    }
+  });
+
   it('leaves errors it does not know alone', async () => {
     const { toBackendError } = await load();
     const odd = new Error('Invalid XML from server');
@@ -182,6 +191,23 @@ describe('LocalBackend', () => {
 });
 
 describe('CalDavBackend', () => {
+  it('tells which account took Digest, and never sends Basic to one known to', async () => {
+    const challenge = 'Digest realm="r", qop="auth", nonce="n"';
+    const { backendFor, onCalDavAuthLearned, log } = await load((req) =>
+      req.headers?.Authorization?.startsWith('Digest ') ? { status: 207, body: ms('') } : { status: 401, headers: { 'www-authenticate': challenge } },
+    );
+    const learned: string[] = [];
+    onCalDavAuthLearned((id, scheme) => learned.push(`${id}:${scheme}`));
+    await backendFor(account()).listCalendars();
+    expect(learned).toEqual(['acc:digest']);
+    expect(log.map((r) => r.headers?.Authorization?.split(' ')[0])).toEqual(['Basic', 'Digest']);
+    // Known from the start (stored with the account): no Basic and no second telling.
+    const other = account({ id: 'other', username: 'bob', davAuth: 'digest' });
+    await backendFor(other).listCalendars();
+    expect(log.slice(2).map((r) => r.headers?.Authorization?.split(' ')[0])).toEqual([undefined, 'Digest']);
+    expect(learned).toEqual(['acc:digest']);
+  });
+
   it('makes no request for an account whose password could not be read', async () => {
     const { backendFor, log } = await load();
     expect(() => backendFor(account({ password: undefined }))).toThrow(expect.objectContaining({ code: 'locked', message: expect.stringMatching(/password/i) }));

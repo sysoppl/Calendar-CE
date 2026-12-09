@@ -1,5 +1,6 @@
 // CalDAV accounts: the existing client behind the backend interface.
 import { t } from '@/i18n';
+import { DavAuthRefused, forgetDavAuth, type DavAuthScheme } from '@/lib/dav/auth';
 import { CalDavClient, type DiscoveryResult } from '@/lib/dav/client';
 import { DavHttpError, DavNetworkError } from '@/lib/dav/transport';
 import { canonicalHref } from '@/lib/dav/xml';
@@ -20,6 +21,8 @@ function codeFor(status: number): BackendErrorCode {
 /** Turns the DAV layer's errors into what the store understands; anything else passes through. */
 export function toBackendError(err: unknown): unknown {
   if (err instanceof DavNetworkError) return new BackendError('network', err.message, { cause: err });
+  // Not a wrong password: asking for it again would not help, and the automatic sync stops (as for 403).
+  if (err instanceof DavAuthRefused) return new BackendError('forbidden', err.message, { status: err.status, cause: err });
   if (!(err instanceof DavHttpError)) return err;
   // Servers that allow a UID only once per account name the precondition in
   // the answer. Only the answer counts: the message quotes the request URL,
@@ -36,12 +39,48 @@ async function mapped<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-function clientFor(input: Pick<Account, 'useProxy' | 'username' | 'password'>): CalDavClient {
-  return new CalDavClient(transportFor(input.useProxy), { username: input.username ?? '', password: input.password ?? '' });
+let authLearned: ((accountId: string, scheme: DavAuthScheme) => void) | undefined;
+
+/**
+ * Hears what a CalDAV account's sign-in turned out to be: 'digest' (the store
+ * keeps it as `Account.davAuth`), or 'basic' for an account that was known to
+ * take Digest and got through with Basic over https (the store forgets it).
+ */
+export function onCalDavAuthLearned(listener: (accountId: string, scheme: DavAuthScheme) => void): void {
+  authLearned = listener;
 }
 
-/** Finds the principal and calendar home for credentials that are not an account yet. */
-export function discoverCalDav(input: { serverUrl: string; username: string; password: string; useProxy: boolean }): Promise<DiscoveryResult> {
+/**
+ * Forgets what this page learned about how the account's servers sign in:
+ * removed, it leaves nothing behind (an account added again starts afresh,
+ * even under the same id).
+ */
+export function forgetCalDavSignIn(accountId: string): void {
+  forgetDavAuth({ account: accountId });
+}
+
+function clientFor(input: Pick<Account, 'useProxy' | 'username' | 'password' | 'davAuth' | 'serverUrl' | 'homeUrl'> & { id?: string }): CalDavClient {
+  const { id } = input;
+  return new CalDavClient(
+    transportFor(input.useProxy),
+    { username: input.username ?? '', password: input.password ?? '' },
+    {
+      auth: input.davAuth,
+      // What is learned stays with the account; only an account added with an https address may forget Digest.
+      account: id,
+      accountUrl: input.serverUrl ?? input.homeUrl,
+      onAuth: id ? (scheme) => authLearned?.(id, scheme) : undefined,
+    },
+  );
+}
+
+/**
+ * Finds the principal and calendar home for credentials that are not an
+ * account yet, or not with this password; `davAuth` is what the account
+ * already knows about the server (no Basic to a Digest server), `id` the
+ * account's (to be), whose memory of the server the check fills.
+ */
+export function discoverCalDav(input: { id?: string; serverUrl: string; username: string; password: string; useProxy: boolean; davAuth?: 'digest' }): Promise<DiscoveryResult> {
   return mapped(() => clientFor(input).discover(input.serverUrl));
 }
 

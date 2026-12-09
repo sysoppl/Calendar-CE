@@ -412,6 +412,8 @@ async function pushSyncConfig() {
             url: c.url,
             username: account.username ?? '',
             password: account.password,
+            ...(account.davAuth ? { auth: account.davAuth } : {}),
+            account: account.id,
             visible: true,
             components: c.components,
           },

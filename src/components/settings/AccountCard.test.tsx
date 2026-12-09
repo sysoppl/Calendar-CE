@@ -176,7 +176,7 @@ describe('Entering a CalDAV password again', () => {
     type(field, 'new secret');
     button('Check and save')!.click();
     await vi.waitFor(() => expect(setAccountPassword).toHaveBeenCalledWith('acc-1', 'new secret'));
-    expect(discoverCalDav).toHaveBeenCalledWith({ serverUrl: 'https://dav.example.com/', username: 'alice', password: 'new secret', useProxy: false });
+    expect(discoverCalDav).toHaveBeenCalledWith({ id: 'acc-1', serverUrl: 'https://dav.example.com/', username: 'alice', password: 'new secret', useProxy: false });
     expect(syncAccount).toHaveBeenCalledWith('acc-1');
     await vi.waitFor(() => expect(dialog()).toBeNull());
     expect(useUi.getState().toasts.map((t) => t.message)).toContain('Password saved');

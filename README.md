@@ -481,7 +481,7 @@ default, the Android app never asks anyone about updates.
 | `CALENDAR_PUBLIC_HOSTS`        | *(empty)*      | Extra host names this server is reached by, besides the host of `VITE_APP_URL`                                 |
 | `CALENDAR_TRUST_PROXY`         | `0`            | Number of reverse proxies in front of the server (usually `1`). Needed for per-client rate limits              |
 | `CALENDAR_PROXY_RATE` / `_BURST` / `_CLIENT_CONCURRENCY` / `_CONCURRENCY` | `600` / `300` / `6` / `32` | Request budget of the proxy per client address              |
-| `CALENDAR_PROXY_AUTH_FAILURES` | `20`           | Wrong-password answers one client may get in 10 minutes before it's slowed down                                |
+| `CALENDAR_PROXY_AUTH_FAILURES` | `20`           | Wrong-password answers one client may get in 10 minutes before it's slowed down. A `401` to a Digest answer whose challenge says `stale=true` (an old nonce, the app signs again once) isn't counted |
 | `CALENDAR_PROXY_LOG`           | `true`         | One log line per proxied request (client, method, host, status; never paths or credentials)                    |
 | `CALENDAR_HSTS`                | 2 years        | `Strict-Transport-Security` value; `off` removes it                                                            |
 | `PORT` / `HOST`                | `8787` / `0.0.0.0` | Where the server listens (use `HOST=127.0.0.1` behind a reverse proxy on the same machine)              |
@@ -518,19 +518,38 @@ For a permanent install there's a hardened systemd unit in [`deploy/calendar.ser
 
 ## Connecting to CalDAV servers
 
-| Provider          | Server URL                      | Notes                    |
-| ----------------- | ------------------------------- | ------------------------ |
-| Radicale          | `http://host:5232/`             |                          |
-| Nextcloud         | `https://host/remote.php/dav`   | Use an app password      |
-| Baïkal            | `https://host/dav.php`          |                          |
-| Fastmail          | `https://caldav.fastmail.com/`  | App password required    |
-| iCloud            | `https://caldav.icloud.com/`    | App-specific password    |
-| mailbox.org       | `https://dav.mailbox.org/`      |                          |
-| Posteo            | `https://posteo.de:8443/`       |                          |
-| Synology Calendar | `https://nas:5001/caldav/`      |                          |
+| Provider          | Server URL                      | Notes                                                           |
+| ----------------- | ------------------------------- | --------------------------------------------------------------- |
+| Radicale          | `http://host:5232/`             |                                                                 |
+| Nextcloud         | `https://host/remote.php/dav`   | Use an app password                                             |
+| Baïkal            | `https://host/dav.php`          | Both sign-in settings work: Digest (Baïkal's default) and Basic |
+| Fastmail          | `https://caldav.fastmail.com/`  | App password required                                           |
+| iCloud            | `https://caldav.icloud.com/`    | App-specific password                                           |
+| mailbox.org       | `https://dav.mailbox.org/`      |                                                                 |
+| Posteo            | `https://posteo.de:8443/`       |                                                                 |
+| Synology Calendar | `https://nas:5001/caldav/`      |                                                                 |
 
 CalDAV endpoints that only accept OAuth aren't supported. In the browser, remember to add the server's host to
 `CALENDAR_PROXY_ALLOW`.
+
+**Signing in.** The app signs in to CalDAV servers with Basic or Digest authentication, in the browser and in the
+Android app (its background refresh of reminders included). Over `https://` it sends the password with Basic at once,
+unless the account is already known to use Digest. Over plain `http://` it first asks the server how it wants the
+sign-in, so a Digest server on your LAN whose answer the app can read does not get the password itself. Someone able to
+tamper with a plain `http://` connection can still ask for Basic the first time an account is added; once the account
+has signed in with Digest, the app refuses that (remove the account and add it again if you switched the server to
+Basic on purpose). What an account has learned is kept on the device only. Events and tasks travel unencrypted over
+plain `http://` either way, so use HTTPS for anything that leaves your LAN.
+
+Over plain `http://` the app sends its first request to a server without the password. A server that lets anybody read
+its calendars over `http://` is therefore read without signing in, and calendars or events it shows only to signed-in
+users do not appear; connect to such a server over `https://`.
+
+The DAV proxy strips the server's `WWW-Authenticate` so the browser does not pop up its own login dialog, and hands the
+challenge to the app in an `X-Dav-WWW-Authenticate` header instead (relayed answers only, up to 16 KiB), so the app can
+sign in to servers that ask for Digest. The app's first request for a CalDAV account goes without the password and
+carries `X-Dav-Credentials: 1`, which the proxy's rule for plain `http://` to public addresses
+(`CALENDAR_PROXY_ALLOW_HTTP`) treats like a request with a password; the header is not passed on to the server.
 
 ## Android app
 
@@ -696,7 +715,7 @@ AES-256-GCM under a device key that can't be exported (Web Crypto in the browser
 Nothing stored depends on RSA or elliptic curves, so a break of either, by a quantum computer or otherwise, opens
 nothing that's stored. Backup files aren't encrypted.
 
-Everything else is transport: Basic authentication over TLS to your CalDAV server and to your own reverse proxy. What a
+Everything else is transport: Basic or Digest authentication over TLS to your CalDAV server and to your own reverse proxy. What a
 recording of that traffic is worth later depends on the key exchange those servers agree on. The example
 [`nginx.conf`](deploy/nginx.conf) offers the hybrid post-quantum group X25519MLKEM768 first (it needs nginx built
 against OpenSSL 3.5 or newer), Caddy offers it by default in current versions, and the app's Node server (Node 24,

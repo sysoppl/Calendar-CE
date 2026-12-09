@@ -82,7 +82,7 @@ public class ReminderRefreshTest {
 
     @Test
     public void aCalendarThatBreaksTheParserCostsOnlyItsOwnReminders() throws Exception {
-        int refreshed = ReminderSyncWorker.refreshCalDav(store, calendars("deep", "huge", "broken", "fine"), (user, password) -> source(null),
+        int refreshed = ReminderSyncWorker.refreshCalDav(store, calendars("deep", "huge", "broken", "fine"), (account, user, password, digest) -> source(null),
             now(), HORIZON, "", "Hidden event", "could not be refreshed", () -> false, errors, log);
         assertEquals(1, refreshed);
         assertEquals(4, fetched.size());
@@ -98,12 +98,26 @@ public class ReminderRefreshTest {
     @Test
     public void stopsBetweenCalendarsOnceTheRunIsStopped() throws Exception {
         boolean[] stopped = {false};
-        int refreshed = ReminderSyncWorker.refreshCalDav(store, calendars("first", "second", "third"), (user, password) -> source(() -> stopped[0] = true),
+        int refreshed = ReminderSyncWorker.refreshCalDav(store, calendars("first", "second", "third"), (account, user, password, digest) -> source(() -> stopped[0] = true),
             now(), HORIZON, "", "Hidden event", "could not be refreshed", () -> stopped[0], errors, log);
         // What the first calendar brought is kept; nothing more is asked for.
         assertEquals(1, refreshed);
         assertEquals(Collections.singletonList("https://dav.example.org/first/"), fetched);
         assertTrue(store.getSets().containsKey("first"));
         assertTrue(errors.isEmpty());
+    }
+
+    @Test
+    public void opensEachCalendarWithItsAccountAndWhatTheAccountKnowsAboutSigningIn() throws Exception {
+        JSONArray config = calendars("plain", "digest");
+        config.getJSONObject(0).put("account", "acc-1").put("username", "anna").put("password", "pw");
+        config.getJSONObject(1).put("account", "acc-2").put("username", "bert").put("password", "pw2").put("auth", "digest");
+        List<String> opened = new ArrayList<>();
+        ReminderSyncWorker.refreshCalDav(store, config, (account, user, password, digest) -> {
+            opened.add(account + " " + user + " " + digest);
+            return source(null);
+        }, now(), HORIZON, "", "Hidden event", "could not be refreshed", () -> false, errors, log);
+        // The account keys what the background refresh remembers about the server: one added again starts afresh.
+        assertEquals(java.util.Arrays.asList("acc-1 anna false", "acc-2 bert true"), opened);
     }
 }

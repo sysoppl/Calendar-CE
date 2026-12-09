@@ -1,20 +1,20 @@
 // A small, dependency-free CalDAV client (RFC 4791 / RFC 6578 subset).
 import { t } from '@/i18n';
-import { assertHttpUrl, basicAuth, crossOriginRedirect, DavHttpError, DavNetworkError, keepsCredentials, resolveRedirect, SUMMARY_SOURCE, type DavResponseRaw, type Transport } from './transport';
+import { DavAuth, type AuthAttempt, type AuthBudget, type DavAuthOptions, type DavCredentials } from './auth';
+import { assertHttpUrl, crossOriginRedirect, DavHttpError, DavNetworkError, keepsCredentials, resolveRedirect, SUMMARY_SOURCE, type DavResponseRaw, type Transport } from './transport';
 import { child, escapeXml, key, NS, okProp, parseMultistatus, text, type DavResponse } from './xml';
 
-export type ComponentType = 'VEVENT' | 'VTODO' | 'VJOURNAL';
+export type { DavCredentials } from './auth';
 
-export interface DavCredentials {
-  username: string;
-  password: string;
-}
+export type ComponentType = 'VEVENT' | 'VTODO' | 'VJOURNAL';
 
 export interface DiscoveryResult {
   principalUrl: string;
   homeUrl: string;
   displayName?: string;
   email?: string;
+  /** The server took the password as Digest: the account keeps that (`Account.davAuth`). */
+  auth?: 'digest';
 }
 
 export interface RemoteCalendar {
@@ -126,13 +126,19 @@ export function normalizeColor(raw: string | undefined): string | undefined {
 }
 
 export class CalDavClient {
-  private readonly auth: string;
+  private readonly auth: DavAuth;
 
+  /**
+   * `options.auth`: the account is known to take Digest, so Basic is never
+   * sent first, nor over plain http; `options.onAuth` hears what is learned
+   * (src/lib/dav/auth.ts).
+   */
   constructor(
     private readonly transport: Transport,
     credentials: DavCredentials,
+    options: DavAuthOptions = {},
   ) {
-    this.auth = basicAuth(credentials.username, credentials.password);
+    this.auth = new DavAuth(credentials, { requestTarget: transport.requestTarget, ...options });
   }
 
   // ---------------------------------------------------------------------------
@@ -144,21 +150,43 @@ export class CalDavClient {
     opts: { body?: string; headers?: Record<string, string>; depth?: '0' | '1' | 'infinity' } = {},
   ): Promise<DavResponseRaw & { url: string }> {
     let current = url;
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const headers: Record<string, string> = { Authorization: this.auth, ...opts.headers };
-      if (opts.depth) headers.Depth = opts.depth;
-      if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/xml; charset=utf-8';
-      const res = await this.transport({ method, url: current, headers, body: opts.body });
-      if ([301, 302, 303, 307, 308].includes(res.status) && res.location) {
-        const next = resolveRedirect(current, res.location);
-        // Every request carries the password, so it stays where the user sent it.
-        if (!keepsCredentials(current, next)) throw crossOriginRedirect(current, next);
-        current = next;
-        continue;
+    // What the try a redirect answered carried: the next address starts with the same.
+    let carried: AuthAttempt | undefined;
+    hops: for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      // Every address has tries of its own: one more for a fresh challenge, one for a stale nonce.
+      const budget: AuthBudget = { fresh: false, stale: false };
+      let attempt: AuthAttempt = await this.auth.first(method, current, carried);
+      for (;;) {
+        const headers: Record<string, string> = { ...(attempt.header ? { Authorization: attempt.header } : {}), ...opts.headers };
+        if (opts.depth) headers.Depth = opts.depth;
+        if (opts.body && !headers['Content-Type']) headers['Content-Type'] = 'application/xml; charset=utf-8';
+        // Every try is marked, the one without credentials too: over plain http the proxy and Android send it
+        // only where the password may go, so a client that holds one sends nothing to a public host in clear.
+        const res = await this.transport({ method, url: current, headers, body: opts.body, credentials: true });
+        if (res.url && res.url !== current) {
+          // fetch() followed a redirect itself. A next try signs for where the answer came from.
+          if (!keepsCredentials(current, res.url)) throw crossOriginRedirect(current, res.url);
+          current = res.url;
+        }
+        if ([301, 302, 303, 307, 308].includes(res.status) && res.location) {
+          const next = resolveRedirect(current, res.location);
+          // The request carries the password (or will, once the server asks), so it stays where the user sent it.
+          if (!keepsCredentials(current, next)) throw crossOriginRedirect(current, next);
+          current = next;
+          carried = attempt;
+          continue hops;
+        }
+        if (res.status === 401) {
+          const again = await this.auth.after401(attempt, method, current, res.authenticate, budget, res.body);
+          if (!again) throw new DavHttpError(401, t('dav.http.auth'), res.body);
+          attempt = again;
+          continue;
+        }
+        // Only a 2xx answer says that the server took what the request carried.
+        if (res.status >= 200 && res.status < 300) this.auth.succeeded(attempt, current, url);
+        if (res.status === 403) throw new DavHttpError(403, t('dav.http.forbidden', { method, url: shownUrl(current) }), res.body);
+        return { ...res, url: current };
       }
-      if (res.status === 401) throw new DavHttpError(401, t('dav.http.auth'), res.body);
-      if (res.status === 403) throw new DavHttpError(403, t('dav.http.forbidden', { method, url: shownUrl(current) }), res.body);
-      return { ...res, url: current };
     }
     throw new DavHttpError(310, t('dav.http.redirects'));
   }
@@ -192,7 +220,7 @@ export class CalDavClient {
         const principalUrl = await this.findPrincipal(candidate, base);
         if (!principalUrl) continue;
         const info = await this.principalInfo(principalUrl, base);
-        if (info) return info;
+        if (info) return this.auth.digest ? { ...info, auth: 'digest' } : info;
       } catch (err) {
         if ((err instanceof DavHttpError && err.status === 401) || err instanceof DavAddressRefused) throw err;
         lastError = err;
@@ -201,7 +229,7 @@ export class CalDavClient {
     // The URL may itself be a calendar home (e.g. Radicale user collection).
     try {
       const cals = await this.listCalendars(base.toString());
-      if (cals.length) return { principalUrl: base.toString(), homeUrl: base.toString() };
+      if (cals.length) return { principalUrl: base.toString(), homeUrl: base.toString(), ...(this.auth.digest ? { auth: 'digest' as const } : {}) };
     } catch (err) {
       if ((err instanceof DavHttpError && err.status === 401) || err instanceof DavAddressRefused) throw err;
       lastError = err;
