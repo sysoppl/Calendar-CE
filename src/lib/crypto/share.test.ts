@@ -653,9 +653,21 @@ describe('rosters', () => {
     const odd = { ...roster, members: [{ ...entry(member.card, 'r'), u: `${MEMBER}\ufffd` }] };
     const text = await makeRoster(owner.identity, PROJECT, odd);
     const outer = JSON.parse(text) as { b: string; sig: string; own: string };
-    const swapped = JSON.stringify({ ...outer, b: outer.b.replace('\ufffd', '\ud800') });
-    expect(JSON.parse(swapped).b).not.toBe(outer.b);
-    expect(utf8((JSON.parse(swapped) as { b: string }).b)).toEqual(utf8(outer.b));
+    // Both characters by code point: the lone surrogate is not a valid character on its own, and as a
+    // literal it reads (to tools and to people) like the U+FFFD it encodes to.
+    const replacement = String.fromCharCode(0xfffd);
+    const loneSurrogate = String.fromCharCode(0xd800);
+    const at = outer.b.indexOf(replacement);
+    expect(at).toBeGreaterThan(-1);
+    expect(outer.b.indexOf(replacement, at + 1)).toBe(-1);
+    const swapped = JSON.stringify({ ...outer, b: outer.b.slice(0, at) + loneSurrogate + outer.b.slice(at + 1) });
+    const swappedBody = (JSON.parse(swapped) as { b: string }).b;
+    // The same text but for that one character, now an unpaired surrogate, and the same UTF-8 bytes.
+    expect(swappedBody).not.toBe(outer.b);
+    expect(swappedBody).toHaveLength(outer.b.length);
+    expect(swappedBody.charCodeAt(at)).toBe(0xd800);
+    expect(swappedBody.slice(0, at) + replacement + swappedBody.slice(at + 1)).toBe(outer.b);
+    expect(utf8(swappedBody)).toEqual(utf8(outer.b));
     const read = await readRoster(swapped, expectation);
     expect(read.members[0].u).toBe(`${MEMBER}\ufffd`);
     expect(read).toEqual(await readRoster(text, expectation));
