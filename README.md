@@ -649,6 +649,34 @@ In development the proxy may reach a CalDAV server on your own machine (e.g. Rad
 
 ## Release notes
 
+### 1.16.1
+
+- **CalDAV sign-in with Digest as well as Basic** ([Connecting to CalDAV servers](#connecting-to-caldav-servers),
+  "Signing in"): a server that asks for HTTP Digest authentication can now be connected, Baïkal with its default
+  setting among them. Until now the app only knew Basic, and such a server ended in "Sign-in failed" whatever the
+  password. It works in the browser, through the DAV proxy or directly, in the Android app and in its background
+  refresh of reminders, with SHA-512-256, SHA-256 or MD5. Nothing has to be set, and accounts that sign in with Basic
+  go on as before.
+- **Over plain `http://` the password is no longer sent ahead**: the app's first request goes without it, so a Digest
+  server on your LAN whose answer the app can read doesn't get the password itself, and once an account has signed in
+  with Digest the app refuses to fall back to Basic there. Over `https://` nothing changed: Basic goes at once, unless
+  the account is known to use Digest. One limit: a server that lets anybody read its calendars over plain `http://`
+  is read without signing in, so connect to such a server over `https://`.
+- **Three new messages**, in all ten languages, where the app used to report a failed sign-in: the server asks for a
+  sign-in method the app doesn't support; it asked for the password in a less secure way than before (Basic instead
+  of Digest), and the password wasn't sent; it asked the app to sign in, but the part of its answer that says how
+  didn't arrive. None of them asks for the password again.
+- **DAV proxy** ([Configuration](#configuration)): it hands the server's challenge to the app in an
+  `X-Dav-WWW-Authenticate` header, and its rule for plain `http://` to public addresses (`CALENDAR_PROXY_ALLOW_HTTP`)
+  now also covers the app's first request without the password. `CALENDAR_PROXY_AUTH_FAILURES` doesn't count a `401`
+  that only says the nonce is old (`stale=true`); wrong passwords count as before. No setting is new and none has to
+  be changed.
+- **Security updates of dependencies and the base image**: `tar` 8.1.5 (through an override), `cross-spawn`, `glob`
+  and `minimatch` close every open npm advisory of the lockfile. All four are development tooling of the Capacitor
+  CLI; nothing of them is in the web bundle or the apps. The Docker image is built on Node 24.23.0 instead of 24.22.1,
+  which brings in the Node security release of November, and the Android unit tests use org.json 20260719 (tests
+  only).
+
 ### 1.16.0
 
 - **Newest version only** ([Updating](#updating), [Android app](#android-app)): once your server runs a newer
