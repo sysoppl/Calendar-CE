@@ -46,7 +46,7 @@ async function boot(handler: (req: DavRequest) => Answer | undefined | Promise<A
     log.push(req);
     const r = (await handler(req)) ?? { status: 404 };
     const headers = new Headers(r.headers);
-    return { status: r.status, headers, body: r.body ?? '', location: headers.get('location') ?? undefined };
+    return { status: r.status, headers, body: r.body ?? '', location: headers.get('location') ?? undefined, authenticate: headers.get('www-authenticate') ?? undefined };
   };
   vi.resetModules();
   vi.doMock('@/lib/platform', () => ({ isNative: false, transportFor: () => transport }));
@@ -156,6 +156,25 @@ describe('migrateData', () => {
     expect(migrated.accounts.map((a) => a.serverUrl)).toEqual(['https://posteo.de:8443/', 'https://localhost:5232/', 'http://192.168.1.10:5232/', 'https://dav.example.com', 'not a host', undefined]);
     // Its id, and so its calendars' ids, stay as they are.
     expect(migrated.accounts.map((a) => a.id)).toEqual(['a', 'b', 'c', 'd', 'e', 'local']);
+  });
+
+  it('keeps that a CalDAV account takes Digest, and drops anything else stored there', async () => {
+    const { migrateData } = await boot();
+    const caldav = { kind: 'caldav', name: 'Mail', username: 'anna', useProxy: true, serverUrl: 'https://dav.example.com/' };
+    const migrated = migrateData(
+      {
+        accounts: [
+          { ...caldav, id: 'a', davAuth: 'digest' },
+          { ...caldav, id: 'b', davAuth: 'basic' },
+          { ...caldav, id: 'c', davAuth: { scheme: 'digest' } },
+          { ...caldav, id: 'd' },
+          { id: 'local', kind: 'local', name: 'On this device', useProxy: false, davAuth: 'digest' },
+        ],
+        calendars: [],
+      },
+      2,
+    );
+    expect(migrated.accounts.map((a) => ('davAuth' in a ? a.davAuth : '-'))).toEqual(['digest', '-', '-', '-', '-']);
   });
 });
 
@@ -334,6 +353,69 @@ describe('a new CalDAV account', () => {
     await expect(state().addCalDavAccount({ serverUrl: 'dav.example.com', username: 'alice', password: PASSWORD, useProxy: true })).rejects.toMatchObject({ code: 'auth' });
     expect(state().accounts.map((a) => a.kind)).toEqual(['local']);
     expect(raw()).not.toContain('dav.example.com');
+  });
+
+  it('keeps that its server takes Digest, on this device, and never sends that server Basic after a restart', async () => {
+    // A Digest server (the check of the answer itself is the client's tests' business).
+    const digest = (req: DavRequest) =>
+      req.headers?.Authorization?.startsWith('Digest ') ? server(req) : { status: 401, headers: { 'www-authenticate': 'Digest realm="BaikalDAV",qop="auth",nonce="n1",opaque="o"' } };
+    const { state } = await boot(digest);
+    const account = await state().addCalDavAccount({ serverUrl: 'dav.example.com', username: 'alice', password: PASSWORD, useProxy: true });
+    expect(account.davAuth).toBe('digest');
+    expect(persisted().state.accounts.find((a: { id: string }) => a.id === account.id).davAuth).toBe('digest');
+    const again = await boot(digest);
+    await again.state().syncAccount(account.id);
+    expect(again.log.length).toBeGreaterThan(1);
+    expect(again.log.some((r) => r.headers?.Authorization?.startsWith('Basic '))).toBe(false);
+  });
+
+  /** A server that takes Digest until `moved.basic`, then Basic only, under the same realm (as Baïkal switched in its settings). */
+  const switching = (moved: { basic: boolean }) => (req: DavRequest) => {
+    const auth = req.headers?.Authorization ?? '';
+    if (moved.basic) return auth === basic(PASSWORD) ? server(req) : { status: 401, headers: { 'www-authenticate': 'Basic realm="BaikalDAV"' } };
+    return auth.startsWith('Digest ') ? server(req) : { status: 401, headers: { 'www-authenticate': 'Digest realm="BaikalDAV",qop="auth",nonce="n1",opaque="o"' } };
+  };
+
+  it('is refused over plain http when its server moves from Digest to Basic, and works again once removed and added again, without a restart', async () => {
+    const moved = { basic: false };
+    const { state, log } = await boot(switching(moved));
+    const input = { serverUrl: 'http://192.168.1.10/', username: 'alice', password: PASSWORD, useProxy: false };
+    const account = await state().addCalDavAccount(input);
+    expect(account.davAuth).toBe('digest');
+    moved.basic = true;
+    await state()
+      .syncAccount(account.id)
+      .catch(() => undefined);
+    const refused = state().accounts.find((a) => a.id === account.id)!;
+    // Not a wrong password: the password is not asked for again.
+    expect(refused).toMatchObject({ errorCode: 'forbidden', error: expect.stringContaining('Basic instead of Digest') });
+    expect(log.some((r) => r.headers?.Authorization?.startsWith('Basic '))).toBe(false);
+    // Remove account, then Add CalDAV account with the same address and user, in the same running app.
+    await state().removeAccount(account.id);
+    const before = log.length;
+    const again = await state().addCalDavAccount(input);
+    expect(again.davAuth).toBeUndefined();
+    expect(log.slice(before).map((r) => r.headers?.Authorization?.split(' ')[0]).slice(0, 2)).toEqual([undefined, 'Basic']);
+    expect(state().accounts.find((a) => a.id === again.id)?.error).toBeUndefined();
+  });
+
+  it('forgets that its server takes Digest once an https server took Basic instead', async () => {
+    const moved = { basic: false };
+    const { state } = await boot(switching(moved));
+    const account = await state().addCalDavAccount({ serverUrl: 'dav.example.com', username: 'alice', password: PASSWORD, useProxy: true });
+    expect(account.davAuth).toBe('digest');
+    moved.basic = true;
+    await state().syncAccount(account.id);
+    expect(state().accounts.find((a) => a.id === account.id)?.error).toBeUndefined();
+    expect(state().accounts.find((a) => a.id === account.id)?.davAuth).toBeUndefined();
+    expect(persisted().state.accounts.find((a: { id: string }) => a.id === account.id)).not.toHaveProperty('davAuth');
+  });
+
+  it('keeps that its server takes Digest when the password changes', async () => {
+    const { state } = await boot(switching({ basic: false }));
+    const account = await state().addCalDavAccount({ serverUrl: 'dav.example.com', username: 'alice', password: PASSWORD, useProxy: true });
+    await state().setAccountPassword(account.id, 'another password');
+    expect(state().accounts.find((a) => a.id === account.id)?.davAuth).toBe('digest');
   });
 
   it('gets a new wrapped password when it is changed', async () => {

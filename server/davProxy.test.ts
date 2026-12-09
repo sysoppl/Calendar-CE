@@ -252,6 +252,41 @@ describe('handleDavProxy', () => {
           res.writeHead(401, { 'www-authenticate': 'Basic realm="dav"' });
           return res.end();
         }
+        if (path === '/digest') {
+          // Two header lines, as servers that offer several schemes send them.
+          res.writeHead(401, [
+            ['WWW-Authenticate', 'Digest realm="BaikalDAV",qop="auth",nonce="69f0",opaque="ab"'],
+            ['WWW-Authenticate', 'Basic realm="BaikalDAV"'],
+          ]);
+          return res.end();
+        }
+        if (path === '/stale') {
+          res.writeHead(401, { 'www-authenticate': 'Digest realm="r", qop="auth", nonce="new", stale=true' });
+          return res.end();
+        }
+        if (path === '/stale-quoted') {
+          // "stale=true" only inside a quoted value: no stale nonce.
+          res.writeHead(401, { 'www-authenticate': 'Digest realm="x, stale=true", qop="auth", nonce="new"' });
+          return res.end();
+        }
+        if (path === '/stale-weaker') {
+          // stale=true only in the weaker of two Digest challenges: the client answers the other one.
+          res.writeHead(401, { 'www-authenticate': 'Digest realm="r", qop="auth", nonce="new", stale=true, Digest realm="r", qop="auth", nonce="n2", algorithm=SHA-256' });
+          return res.end();
+        }
+        if (path === '/stale-chosen') {
+          res.writeHead(401, { 'www-authenticate': 'Digest realm="r", qop="auth", nonce="n1", Digest realm="r", qop="auth", nonce="new", algorithm=SHA-256, stale=TRUE' });
+          return res.end();
+        }
+        if (path === '/stale-basic') {
+          // A parameter stale=true of a Basic challenge says nothing.
+          res.writeHead(401, { 'www-authenticate': 'Basic realm="r", stale=true, Digest realm="r", qop="auth", nonce="new"' });
+          return res.end();
+        }
+        if (path === '/huge-challenge') {
+          res.writeHead(401, { 'www-authenticate': `Digest realm="r", nonce="${'n'.repeat(5000)}"` });
+          return res.end();
+        }
         if (path === '/hold') {
           held.push(res);
           return;
@@ -442,7 +477,18 @@ describe('handleDavProxy', () => {
       expect(errorOf(res).code).toBe('https-required');
     }
     expect(dnsCalls).toEqual([PUBLIC_NAME]);
-    // Private servers (here the test's own) keep working over http.
+    // The first try of a client that holds a password goes without it, marked: refused the same way, before anything is sent.
+    for (const target of [`http://${PUBLIC_NAME}/cal/`, 'http://8.8.8.8/cal/']) {
+      const res = await call({ headers: { 'x-dav-target': target, 'x-dav-credentials': '1' } });
+      expect(res.status, target).toBe(400);
+      expect(errorOf(res).code).toBe('https-required');
+    }
+    expect(dnsCalls).toEqual([PUBLIC_NAME, PUBLIC_NAME]);
+    expect(seen).toHaveLength(0);
+    // Private servers (here the test's own) keep working over http; the mark never reaches them.
+    process.env.CALENDAR_PROXY_ALLOW = '127.0.0.1';
+    expect((await call({ headers: { ...target(), 'x-dav-credentials': '1' } })).status).toBe(207);
+    expect(seen[0].headers['x-dav-credentials']).toBeUndefined();
     process.env.CALENDAR_PROXY_ALLOW = '127.0.0.1';
     expect((await call({ headers: target() })).status).toBe(207);
     process.env.CALENDAR_PROXY_ALLOW = 'localhost';
@@ -480,6 +526,10 @@ describe('handleDavProxy', () => {
       expect(withPassword.status).toBe(400);
       expect(errorOf(withPassword).code).toBe('https-required');
       expect(guard).toEqual(['passed', 'EPUBLICHTTP']);
+      // So is the marked first try of a client that holds one, sent without it.
+      const marked = await call({ method: 'GET', headers: { 'x-dav-target': `http://${FEED}/cal.ics`, 'x-dav-credentials': '1' } });
+      expect(errorOf(marked).code).toBe('https-required');
+      expect(guard).toEqual(['passed', 'EPUBLICHTTP', 'EPUBLICHTTP']);
       // An address given directly: refused with a password at once, let through without one.
       process.env.CALENDAR_PROXY_ALLOW = '8.8.8.8';
       expect(errorOf(await call({ method: 'GET', headers: { 'x-dav-target': 'http://8.8.8.8/cal.ics', authorization: 'Basic eA==' } })).code).toBe('https-required');
@@ -505,7 +555,9 @@ describe('handleDavProxy', () => {
     // Only DAV headers travel upstream, and nothing sensitive comes back.
     expect(seen[0].headers.cookie).toBeUndefined();
     expect(res.headers['set-cookie']).toBeUndefined();
+    // WWW-Authenticate under its own name would make the browser ask for a password itself; the app reads it under another.
     expect(res.headers['www-authenticate']).toBeUndefined();
+    expect(res.headers['x-dav-www-authenticate']).toBe('Basic');
     // Third-party content must never render on the app's origin.
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['content-security-policy']).toContain('sandbox');
@@ -679,6 +731,28 @@ describe('handleDavProxy', () => {
       expect((await call({ headers: target() })).status).toBe(207);
     });
 
+    it('relays the challenges of an answer 401 under a name of its own, joined, within a length limit', async () => {
+      proxyOptions = { allowPrivate: true };
+      const res = await call({ headers: { ...target('/digest'), authorization: 'Basic eA==' } });
+      expect(res.status).toBe(401);
+      expect(res.headers['x-dav-proxy-relay']).toBe('1');
+      expect(res.headers['www-authenticate']).toBeUndefined();
+      expect(res.headers['x-dav-www-authenticate']).toBe('Digest realm="BaikalDAV",qop="auth",nonce="69f0",opaque="ab", Basic realm="BaikalDAV"');
+      // Without a password too: the app asks a plain-http server without one first.
+      expect((await call({ headers: target('/digest') })).headers['x-dav-www-authenticate']).toMatch(/^Digest /);
+      // A long one too (all Node reads of an answer's headers fits): the app's parser decides, and refuses one too long for it.
+      const huge = await call({ headers: target('/huge-challenge') });
+      expect(huge.status).toBe(401);
+      expect(huge.headers['x-dav-www-authenticate']).toBe(`Digest realm="r", nonce="${'n'.repeat(5000)}"`);
+    });
+
+    it('passes a Digest answer on to the server as it is', async () => {
+      proxyOptions = { allowPrivate: true };
+      const digest = 'Digest username="j\u00c3\u00b3zef", realm="BaikalDAV", nonce="69f0", uri="/cal/", algorithm=MD5, response="0123", opaque="ab", qop=auth, nc=00000001, cnonce="c0ffee"';
+      expect((await call({ headers: { ...target('/cal/'), authorization: digest } })).status).toBe(207);
+      expect(seen[0].headers.authorization).toBe(digest);
+    });
+
     it('gives up on a server that does not answer in time', async () => {
       proxyHandler = createDavProxy({ allowPrivate: true, limits: { timeoutMs: 80 } });
       const res = await call({ headers: target('/hold') });
@@ -778,6 +852,39 @@ describe('handleDavProxy', () => {
       // Answers other than 401 cost nothing.
       proxyHandler = limited({ ratePerMinute: 0, authFailures: 1 });
       for (let i = 0; i < 3; i++) expect((await call({ headers: { ...fromClient('203.0.113.3'), authorization: 'Basic eDp5' } })).status).toBe(207);
+    });
+
+    it('does not count an answer 401 to a Digest answer whose Digest challenge says the nonce was stale', async () => {
+      proxyHandler = limited({ ratePerMinute: 0, authFailures: 1 });
+      const digest = 'Digest username="u", realm="r", nonce="old", uri="/stale", response="0", qop=auth, nc=00000001, cnonce="c"';
+      for (let i = 0; i < 3; i++) expect((await call({ headers: { ...fromClient('203.0.113.4', '/stale'), authorization: digest } })).status).toBe(401);
+      // The stale challenge is the one the client answers (the stronger of two), as the client reads it.
+      for (let i = 0; i < 3; i++) expect((await call({ headers: { ...fromClient('203.0.113.4', '/stale-chosen'), authorization: digest } })).status).toBe(401);
+      // A wrong password still counts.
+      expect((await call({ headers: { ...fromClient('203.0.113.4', '/digest'), authorization: digest } })).status).toBe(401);
+      expect((await call({ headers: { ...fromClient('203.0.113.4', '/digest'), authorization: digest } })).status).toBe(429);
+    });
+
+    it('counts every other 401: stale=true inside a quoted value or in a Basic challenge, and any to a Basic request', async () => {
+      const digest = 'Digest username="u", realm="r", nonce="old", uri="/x", response="0", qop=auth, nc=00000001, cnonce="c"';
+      const cases: [string, string][] = [
+        ['/stale-quoted', digest],
+        ['/stale-basic', digest],
+        // stale=true in a Digest challenge the client does not answer (a weaker one).
+        ['/stale-weaker', digest],
+        // A Basic request: the challenge's stale=true is about a Digest answer it did not carry.
+        ['/stale', 'Basic eDp5'],
+      ];
+      for (const [i, [path, authorization]] of cases.entries()) {
+        proxyHandler = limited({ ratePerMinute: 0, authFailures: 1 });
+        const client = `203.0.113.${20 + i}`;
+        expect((await call({ headers: { ...fromClient(client, path), authorization } })).status, path).toBe(401);
+        const refused = await call({ headers: { ...fromClient(client, path), authorization } });
+        expect(refused.status, path).toBe(429);
+        // The proxy's own answers carry no challenge of the server's.
+        expect(refused.headers['x-dav-www-authenticate'], path).toBeUndefined();
+        expect(refused.headers['x-dav-proxy-error'], path).toBe('1');
+      }
     });
 
     it('counts answers 401 to 20 in 10 minutes by default, or as the environment says', async () => {

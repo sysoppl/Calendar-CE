@@ -12,6 +12,14 @@ export interface DavRequest {
   url: string;
   headers?: Record<string, string>;
   body?: string;
+  /**
+   * The request comes from a client that holds a password, whether or not
+   * this try carries it (a first try over plain http goes without). The proxy
+   * (`X-Dav-Credentials`) and Android (DavHttp) then send it over plain http
+   * only where a password may go, as they do a request with Authorization;
+   * the browser's own fetch() has no such check. Never sent to the server.
+   */
+  credentials?: boolean;
 }
 
 export interface DavResponseRaw {
@@ -20,9 +28,24 @@ export interface DavResponseRaw {
   body: string;
   /** Absolute redirect target when the server answered with 3xx. */
   location?: string;
+  /**
+   * The server's `WWW-Authenticate`, several joined with ", ", when the
+   * transport can read it: fetch() only where the server exposes it to CORS,
+   * the proxy relays it as `X-Dav-WWW-Authenticate`, the native layers always.
+   */
+  authenticate?: string;
+  /** Where the answer came from when the transport followed a redirect itself (fetch() does). */
+  url?: string;
 }
 
-export type Transport = (req: DavRequest) => Promise<DavResponseRaw>;
+export type Transport = ((req: DavRequest) => Promise<DavResponseRaw>) & {
+  /**
+   * The request target (path and query) this transport puts on the request
+   * line for `url`, when it may differ from the browser's URL (the native
+   * HTTP library encodes some characters itself). A Digest answer names it.
+   */
+  requestTarget?: (url: string) => Promise<string>;
+};
 
 export class DavHttpError extends Error {
   status: number;
@@ -66,6 +89,8 @@ export const directTransport: Transport = async (req) => {
     headers: res.headers,
     body: await res.text(),
     location: res.redirected ? undefined : (res.headers.get('location') ?? undefined),
+    authenticate: res.headers.get('www-authenticate') ?? undefined,
+    url: res.redirected && res.url ? res.url : undefined,
   };
 };
 
@@ -203,7 +228,7 @@ export function proxyTransport(proxyUrl = '/dav-proxy'): Transport {
     try {
       res = await fetch(proxyUrl, {
         method: req.method,
-        headers: { ...req.headers, 'X-Dav-Target': req.url },
+        headers: { ...req.headers, 'X-Dav-Target': req.url, ...(req.credentials ? { 'X-Dav-Credentials': '1' } : {}) },
         body: req.body,
         credentials: 'omit',
         cache: 'no-store',
@@ -230,6 +255,8 @@ export function proxyTransport(proxyUrl = '/dav-proxy'): Transport {
       headers: res.headers,
       body,
       location: res.headers.get('x-dav-location') ?? undefined,
+      // Relayed under a name of its own, so that the browser shows no sign-in dialog of its own.
+      authenticate: res.headers.get('x-dav-www-authenticate') ?? undefined,
     };
   };
 }
@@ -357,11 +384,4 @@ export function sendsInClear(url: string | undefined): boolean {
   if (host.startsWith('[')) return !isLocalIPv6(host);
   if (/^[\d.]+$/.test(host)) return !isLocalIPv4(host);
   return host.includes('.');
-}
-
-export function basicAuth(username: string, password: string): string {
-  const bytes = new TextEncoder().encode(`${username}:${password}`);
-  let bin = '';
-  bytes.forEach((b) => (bin += String.fromCharCode(b)));
-  return `Basic ${btoa(bin)}`;
 }

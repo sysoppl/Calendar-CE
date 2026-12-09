@@ -17,7 +17,7 @@ import {
   type RemoteObject,
   type RemoteObjectRef,
 } from '@/lib/backend';
-import { discoverCalDav } from '@/lib/backend/caldav';
+import { discoverCalDav, forgetCalDavSignIn, onCalDavAuthLearned } from '@/lib/backend/caldav';
 import { dropCalendarAlarms } from '@/lib/calendarAlarms';
 import { DEFAULT_CALENDAR_COLOR, DEFAULT_TASK_COLOR } from '@/lib/color';
 import { assertHttpUrl, assertNoCredentials, DavHttpError, DirectFetchUnavailable, fetchFeedDirect, normalizeServerUrl, resolveRedirect, type DavResponseRaw, type Transport } from '@/lib/dav/transport';
@@ -54,6 +54,12 @@ export interface Account {
   homeUrl?: string;
   email?: string;
   useProxy: boolean;
+  /**
+   * CalDAV: the server took the password as Digest, so it never gets it as
+   * Basic again (src/lib/dav/auth.ts). Kept on this device only; each device
+   * learns it itself.
+   */
+  davAuth?: 'digest';
   lastSync?: number;
   error?: string;
   /**
@@ -302,6 +308,13 @@ function withSchemeAdded(a: Account): Account {
   }
 }
 
+/** `davAuth` only on a CalDAV account and only with a value the app knows; anything else is dropped. */
+function withKnownAuth(a: Account): Account {
+  if (!('davAuth' in a) || (a.kind === 'caldav' && a.davAuth === 'digest')) return a;
+  const { davAuth: _unknown, ...rest } = a;
+  return rest;
+}
+
 /**
  * Brings a stored state up to date. Zustand throws the state away when the
  * version changes and there is no such function, which would lose every
@@ -314,7 +327,8 @@ export function migrateData(state: unknown, version: number): PersistedData {
   const entry = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
   const accounts = (Array.isArray(s.accounts) ? s.accounts : [])
     .filter((a) => entry(a) && typeof a.id === 'string' && typeof a.kind === 'string')
-    .map(withSchemeAdded);
+    .map(withSchemeAdded)
+    .map(withKnownAuth);
   let calendars = (Array.isArray(s.calendars) ? s.calendars : []).filter(
     (c) => entry(c) && typeof c.id === 'string' && typeof c.accountId === 'string' && Array.isArray(c.components),
   );
@@ -1021,7 +1035,7 @@ export const useData = create<DataState>()(
           // As discovery reads it (https:// when none was typed).
           const serverUrl = normalizeServerUrl(input.serverUrl);
           const username = input.username.trim();
-          const info = await discoverCalDav({ serverUrl, username, password: input.password, useProxy: input.useProxy });
+          const info = await discoverCalDav({ id, serverUrl, username, password: input.password, useProxy: input.useProxy });
           const account: Account = {
             id,
             kind: 'caldav',
@@ -1034,6 +1048,7 @@ export const useData = create<DataState>()(
             homeUrl: info.homeUrl,
             email: info.email,
             useProxy: input.useProxy,
+            ...(info.auth ? { davAuth: info.auth } : {}),
           };
           set((s) => ({ accounts: [...s.accounts, account] }));
           try {
@@ -1063,6 +1078,8 @@ export const useData = create<DataState>()(
             // under the same id must not be told that one covers it.
             syncLocks.delete(id);
             const cals = get().calendars.filter((c) => c.accountId === id);
+            // An account added again (also under this id) starts without what this one learned.
+            if (accountById(id)?.kind === 'caldav') forgetCalDavSignIn(id);
             set((s) => {
               const objects = { ...s.objects };
               for (const c of cals) delete objects[c.id];
@@ -1465,6 +1482,15 @@ export const useData = create<DataState>()(
     },
   ),
 );
+
+// What a request learns about a CalDAV server's sign-in stays with the account
+// (`davAuth`): Digest once a request got through with it, and no longer once one
+// got through with Basic (over https, a server that moved to Basic).
+onCalDavAuthLearned((accountId, scheme) => {
+  const account = useData.getState().accounts.find((a) => a.id === accountId);
+  const davAuth = scheme === 'digest' ? 'digest' : undefined;
+  if (account?.kind === 'caldav' && account.davAuth !== davAuth) useData.getState().updateAccount(accountId, { davAuth });
+});
 
 /** Whether the items of a calendar can be deleted: it takes changes. */
 export function canDeleteItems(cal: Calendar | undefined): boolean {

@@ -82,6 +82,46 @@ describe('proxyTransport', () => {
     const answer = await proxyTransport()({ method: 'PROPFIND', url: TARGET });
     expect(answer).toMatchObject({ status: 207, body: '<multistatus/>', location: 'https://dav.example.com/x/' });
   });
+
+  it('marks the requests of a client that holds a password for the proxy, those without it too', async () => {
+    const fetch = vi.fn(async (..._args: unknown[]) => new Response('', { status: 207 }));
+    vi.stubGlobal('fetch', fetch);
+    await proxyTransport()({ method: 'PROPFIND', url: TARGET, credentials: true });
+    await proxyTransport()({ method: 'GET', url: 'http://feeds.example.com/a.ics' });
+    const sent = fetch.mock.calls.map((call) => new Headers((call[1] as RequestInit).headers));
+    expect(sent[0].get('x-dav-credentials')).toBe('1');
+    expect(sent[0].get('authorization')).toBeNull();
+    expect(sent[1].get('x-dav-credentials')).toBeNull();
+  });
+
+  it('hands over the challenge the proxy relays under a name of its own', async () => {
+    const challenge = 'Digest realm="BaikalDAV",qop="auth",nonce="69f0",opaque="ab", Basic realm="BaikalDAV"';
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 401, headers: { 'x-dav-proxy-relay': '1', 'x-dav-www-authenticate': challenge } })));
+    expect(await proxyTransport()({ method: 'PROPFIND', url: TARGET })).toMatchObject({ status: 401, authenticate: challenge });
+  });
+});
+
+describe('directTransport', () => {
+  it('sends the calendar server no mark of a client that holds a password', async () => {
+    const fetch = vi.fn(async (..._args: unknown[]) => new Response('', { status: 207 }));
+    vi.stubGlobal('fetch', fetch);
+    await directTransport({ method: 'PROPFIND', url: TARGET, credentials: true, headers: { Depth: '0' } });
+    const headers = new Headers((fetch.mock.calls[0][1] as RequestInit).headers);
+    expect([...headers.keys()]).toEqual(['depth']);
+  });
+
+  it('hands over the challenge where the server lets the page read it, and where a redirect it followed ended', async () => {
+    const answer = new Response('', { status: 401, headers: { 'www-authenticate': 'Digest realm="r", nonce="n", qop="auth"' } });
+    Object.defineProperty(answer, 'redirected', { value: true });
+    Object.defineProperty(answer, 'url', { value: 'https://dav.example.com/moved/' });
+    vi.stubGlobal('fetch', vi.fn(async () => answer));
+    expect(await directTransport({ method: 'PROPFIND', url: TARGET })).toMatchObject({ status: 401, authenticate: 'Digest realm="r", nonce="n", qop="auth"', url: 'https://dav.example.com/moved/' });
+    // Not exposed to CORS: nothing to read, as before.
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 401 })));
+    const hidden = await directTransport({ method: 'PROPFIND', url: TARGET });
+    expect(hidden.authenticate).toBeUndefined();
+    expect(hidden.url).toBeUndefined();
+  });
 });
 
 describe('messages outside the proxy', () => {

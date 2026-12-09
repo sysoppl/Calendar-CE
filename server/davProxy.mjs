@@ -59,7 +59,11 @@
 //                                  a quarter), and requests over it get 503/429.
 //   CALENDAR_PROXY_AUTH_FAILURES  Answers 401 (wrong password) one client may
 //                                  get for requests with a password in 10
-//                                  minutes. Default 20, 0 = unlimited. Past it
+//                                  minutes; one to a Digest answer whose
+//                                  Digest challenge says stale=true (RFC 7616
+//                                  §3.3: refused for its old nonce; the client
+//                                  signs again once) does not count. Default 20,
+//                                  0 = unlimited. Past it
 //                                  its requests with a password get 429 without
 //                                  reaching the server, so the proxy is no tool
 //                                  for trying passwords against somebody's
@@ -131,6 +135,25 @@ export const PROXY_ERROR_HEADER = 'x-dav-proxy-error';
  * not come from the proxy at all (a reverse proxy in front of this server).
  */
 export const PROXY_RELAY_HEADER = 'x-dav-proxy-relay';
+/**
+ * The DAV server's WWW-Authenticate, relayed under this name: under its own
+ * the browser would show a sign-in dialog of its own instead of the app's
+ * error, and the app needs the challenge to answer Digest (src/lib/dav/auth.ts).
+ */
+export const AUTHENTICATE_HEADER = 'x-dav-www-authenticate';
+/**
+ * Sent by the app with every request of a client that holds a password,
+ * also the first try that goes without it: over plain http such a request
+ * goes only where the password may go (`holdsCredentials`). Not forwarded.
+ */
+export const CREDENTIALS_HEADER = 'x-dav-credentials';
+/**
+ * A longer challenge is not relayed. Node reads at most 16 KiB of an answer's
+ * headers (its maxHeaderSize), so in practice every challenge is: the client's
+ * parser decides what it reads (src/lib/dav/auth.ts, MAX_CHALLENGE_LENGTH),
+ * and a header too long for it is refused there, never answered with Basic.
+ */
+const MAX_AUTHENTICATE_LENGTH = 16 * 1024;
 
 const MAX_REQUEST_BYTES = 10 * 1024 * 1024;
 /**
@@ -271,10 +294,202 @@ export function hostAllowed(hostname, allowList) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Challenges (RFC 9110 §11.6.1), read as the client reads them
+// (src/lib/dav/auth.ts, readChallenges); davProxy.test.ts holds the two
+// to the same results.
+
+/** Longer values are not read, as in the client. */
+const MAX_CHALLENGE_LENGTH = 8192;
+const MAX_CHALLENGES = 16;
+const MAX_PARAMS = 32;
+const MAX_VALUE_LENGTH = 1024;
+const TCHARS = new Set("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ");
+const T68 = new Set('-._~+/0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ');
+const quotable = (c) => c === 9 || (c >= 0x20 && c !== 0x7f);
+
+/**
+ * The challenges of a `WWW-Authenticate` value (several header lines joined
+ * with ", "): `{ scheme, params: Map, token68? }` with the scheme and parameter
+ * names in lower case. One bounded pass; a challenge that does not read right
+ * ends the list, as does a parameter named twice.
+ */
+export function parseChallenges(header) {
+  const out = [];
+  if (typeof header !== 'string' || !header || header.length > MAX_CHALLENGE_LENGTH) return out;
+  const s = header;
+  const n = s.length;
+  let i = 0;
+  const spaces = () => {
+    const from = i;
+    while (i < n && (s[i] === ' ' || s[i] === '\t')) i++;
+    return i - from;
+  };
+  const separators = () => {
+    while (i < n && (s[i] === ',' || s[i] === ' ' || s[i] === '\t')) i++;
+  };
+  const token = () => {
+    const from = i;
+    while (i < n && TCHARS.has(s[i])) i++;
+    return s.slice(from, i);
+  };
+  const quoted = () => {
+    i++;
+    let value = '';
+    while (i < n) {
+      const c = s.charCodeAt(i);
+      if (c === 0x22) {
+        i++;
+        return value;
+      }
+      if (c === 0x5c) {
+        if (i + 1 >= n || !quotable(s.charCodeAt(i + 1))) return null;
+        value += s[i + 1];
+        i += 2;
+      } else if (!quotable(c)) {
+        return null;
+      } else {
+        value += s[i];
+        i++;
+      }
+      if (value.length > MAX_VALUE_LENGTH) return null;
+    }
+    return null;
+  };
+  outer: while (out.length < MAX_CHALLENGES) {
+    separators();
+    if (i >= n) break;
+    const scheme = token();
+    if (!scheme) break;
+    const challenge = { scheme: scheme.toLowerCase(), params: new Map() };
+    const gap = spaces();
+    if (i >= n || s[i] === ',') {
+      out.push(challenge);
+      continue;
+    }
+    if (!gap) break;
+    const start = i;
+    while (i < n && T68.has(s[i])) i++;
+    const run = i - start;
+    while (i < n && s[i] === '=') i++;
+    const end = i;
+    spaces();
+    if (run > 0 && (i >= n || s[i] === ',')) {
+      challenge.token68 = s.slice(start, end);
+      out.push(challenge);
+      continue;
+    }
+    i = start;
+    for (;;) {
+      const name = token().toLowerCase();
+      spaces();
+      if (!name || s[i] !== '=') break outer;
+      i++;
+      spaces();
+      const value = s[i] === '"' ? quoted() : token() || null;
+      if (value === null || value.length > MAX_VALUE_LENGTH) break outer;
+      if (challenge.params.has(name) || challenge.params.size >= MAX_PARAMS) break outer;
+      challenge.params.set(name, value);
+      spaces();
+      if (i >= n) {
+        out.push(challenge);
+        break outer;
+      }
+      if (s[i] !== ',') break outer;
+      separators();
+      if (i >= n) {
+        out.push(challenge);
+        break outer;
+      }
+      const mark = i;
+      const next = token();
+      spaces();
+      const param = next !== '' && s[i] === '=' && !(i + 1 < n && s[i + 1] === '=');
+      i = mark;
+      if (!param) {
+        out.push(challenge);
+        continue outer;
+      }
+    }
+  }
+  return out;
+}
+
+/** Digest algorithms the app answers, by strength (src/lib/dav/auth.ts, ALGORITHMS and STRENGTH). */
+const DIGEST_STRENGTH = new Map([
+  ['md5', 1],
+  ['md5-sess', 1],
+  ['sha-256', 2],
+  ['sha-256-sess', 2],
+  ['sha-512-256', 3],
+  ['sha-512-256-sess', 3],
+]);
+/** U+FFFD, as such or as its UTF-8 bytes one per character: bytes a native layer lost (the client does not answer such a challenge). */
+const MANGLED = /\uFFFD|\u00EF\u00BF\u00BD/;
+
+/**
+ * The Digest challenge of `authenticate` the app answers, as its client
+ * chooses it (`digestChallenge` and `chooseAuth` in src/lib/dav/auth.ts): a
+ * realm and a nonce, nothing mangled, a known algorithm, qop with `auth` (or
+ * none, but not for -sess), the strongest first. Undefined when there is none.
+ */
+export function chosenDigest(authenticate) {
+  let best;
+  let bestScore = 0;
+  for (const c of parseChallenges(authenticate)) {
+    if (c.scheme !== 'digest') continue;
+    const realm = c.params.get('realm');
+    const nonce = c.params.get('nonce');
+    const opaque = c.params.get('opaque');
+    if (realm === undefined || !nonce) continue;
+    if (MANGLED.test(realm) || MANGLED.test(nonce) || (opaque !== undefined && MANGLED.test(opaque))) continue;
+    const algorithm = (c.params.get('algorithm') ?? 'MD5').toLowerCase();
+    const strength = DIGEST_STRENGTH.get(algorithm);
+    if (!strength) continue;
+    const qop = c.params.get('qop');
+    if (qop !== undefined && !qop.split(',').some((q) => q.trim().toLowerCase() === 'auth')) continue;
+    if (qop === undefined && algorithm.endsWith('-sess')) continue;
+    const score = strength * 2 + (qop !== undefined ? 1 : 0);
+    if (score > bestScore) {
+      best = c;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/**
+ * Whether a 401 to a request that carried a Digest answer says, in the
+ * `stale` parameter of the Digest challenge the client answers (`chosenDigest`,
+ * the one its retry goes by), that the answer was refused for its old nonce
+ * (RFC 7616 §3.3): the client signs again once with the new nonce, so the 401
+ * is not counted as a wrong password. RFC 7616 lets a server set stale=true
+ * only where the nonce is invalid; it does not make it check the password
+ * first (Apache's mod_auth_digest does, sabre/dav never sends stale), so this
+ * is no proof the password was right. A Basic request, `stale` anywhere but in
+ * that challenge's parameters, or in another challenge, always counts.
+ */
+function staleNonce(req, authenticate) {
+  const sent = req.headers.authorization;
+  if (typeof sent !== 'string' || !/^digest(?:[ \t]|$)/i.test(sent.trim())) return false;
+  return chosenDigest(authenticate)?.params.get('stale')?.toLowerCase() === 'true';
+}
+
 /** Whether a proxy request carries a password for the DAV server (the one header that does). */
 function carriesCredentials(req) {
   const value = req.headers.authorization;
   return typeof value === 'string' && value.trim() !== '';
+}
+
+/**
+ * Whether a proxy request comes from a client that holds a password, whether
+ * or not it carries it: an Authorization header, or `CREDENTIALS_HEADER` on a
+ * first try that goes without (src/lib/dav/client.ts). Over plain http such a
+ * request goes only to the private network, as one with the password does.
+ * The mark is never forwarded (FORWARD_REQUEST_HEADERS).
+ */
+function holdsCredentials(req) {
+  return carriesCredentials(req) || req.headers[CREDENTIALS_HEADER] === '1';
 }
 
 /** A comma-separated list of hosts from the environment, in lower case. */
@@ -900,11 +1115,13 @@ export function createDavProxy(defaults = {}) {
           'List the exact host in CALENDAR_PROXY_PRIVATE_HOSTS (or an address or local name in CALENDAR_PROXY_ALLOW) or set CALENDAR_PROXY_ALLOW_PRIVATE=true on the server.',
       );
     if (!allowPrivate && isIP(hostname) && isPrivateAddress(hostname)) throw privateAddress();
-    // Plain http: with a password only on the private network, where it does
-    // not cross the internet in clear (unless the operator allows it). For a
-    // name the lookup decides, on the address that is connected to. Without
-    // one (a feed) there is nothing to give away that the address does not.
-    const privateOnly = targetUrl.protocol === 'http:' && carriesCredentials(req) && !envFlag('CALENDAR_PROXY_ALLOW_HTTP');
+    // Plain http: from a client with a password only to the private network,
+    // where it does not cross the internet in clear (unless the operator
+    // allows it); also its first try without the password, so that nothing of
+    // such an account goes to a public host. For a name the lookup decides, on
+    // the address that is connected to. Without one (a feed) there is nothing
+    // to give away that the address does not.
+    const privateOnly = targetUrl.protocol === 'http:' && holdsCredentials(req) && !envFlag('CALENDAR_PROXY_ALLOW_HTTP');
     const httpsRequired = () =>
       new ProxyError(400, 'https-required', `The proxy connects to ${hostname} only over HTTPS, so that the password is not sent unencrypted. Change the server address to https://.`);
     if (privateOnly && isIP(hostname) && !isPrivateAddress(hostname)) throw httpsRequired();
@@ -951,7 +1168,8 @@ export function createDavProxy(defaults = {}) {
       }
 
       const status = upstream.statusCode ?? 502;
-      if (status === 401 && credentials) limiter.noteAuthFailure(slot, limits);
+      const authenticate = upstream.headers['www-authenticate'];
+      if (status === 401 && credentials && !staleNonce(req, authenticate)) limiter.noteAuthFailure(slot, limits);
       const declared = Number(upstream.headers['content-length']);
       if (declared > limits.maxResponseBytes) {
         upstream.destroy();
@@ -975,8 +1193,11 @@ export function createDavProxy(defaults = {}) {
           /* unusable Location header */
         }
       }
-      // WWW-Authenticate is deliberately dropped: forwarding it would make the
-      // browser show its own basic-auth dialog instead of the app's error.
+      // WWW-Authenticate is deliberately not forwarded under its own name: that
+      // would make the browser show its own basic-auth dialog instead of the
+      // app's error. The client reads it under AUTHENTICATE_HEADER (Node joins
+      // several with ", "). Only relayed answers carry it, never the proxy's own.
+      if (typeof authenticate === 'string' && authenticate && authenticate.length <= MAX_AUTHENTICATE_LENGTH) res.setHeader(AUTHENTICATE_HEADER, authenticate);
       res.setHeader('cache-control', 'no-store');
       // The body comes from a third party but is served from the app's origin:
       // make sure a browser never renders or executes it.

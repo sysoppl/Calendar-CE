@@ -40,6 +40,14 @@ export interface SyncCalendarConfig {
   url: string;
   username: string;
   password: string;
+  /** The account signs in with Digest (`Account.davAuth`): the worker sends Basic to it only over https, in answer to a challenge that asks for nothing else. */
+  auth?: 'digest';
+  /**
+   * The calendar's account. What the worker learns about a server's sign-in
+   * is kept per account, so that an account removed and added again starts
+   * afresh there too.
+   */
+  account?: string;
   visible: boolean;
   components: string[];
 }
