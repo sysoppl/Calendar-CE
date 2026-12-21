@@ -1,5 +1,5 @@
 Calendar CE (Kalendarz CE) 1.16.1: third-party notices
-Generated on 2026-12-09 by scripts/third-party-notices.mjs.
+Generated on 2026-12-21 by scripts/third-party-notices.mjs.
 
 Calendar CE is free software: Copyright (c) 2026 patryk.pro, licensed under
 the GNU Affero General Public License version 3 (see LICENSE). It contains the
@@ -1113,7 +1113,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-vite 8.3.4: module preload helper added to the scripts
+vite 8.3.8: module preload helper added to the scripts
 Licence: MIT
 
 Vite is released under the MIT license:
@@ -1141,7 +1141,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ------------------------------------------------------------------------------
-rolldown 1.2.13: module runtime helpers added to the scripts
+rolldown 1.2.19: module runtime helpers added to the scripts
 Licence: MIT
 
 MIT License
