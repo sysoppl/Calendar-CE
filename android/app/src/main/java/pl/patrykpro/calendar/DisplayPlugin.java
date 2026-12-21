@@ -8,6 +8,8 @@ import android.graphics.drawable.ColorDrawable;
 import android.view.Window;
 import android.webkit.WebView;
 
+import androidx.core.view.WindowCompat;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -24,8 +26,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  *   keyboard shortcuts and their hints.
  * And the other way: the page tells when its first screen is drawn, which
  * ends the splash (`firstScreen`), and the colour of its background, which
- * the window and the WebView take (`setBackground`), and which the next start
- * paints before the page is there (`load`).
+ * the window, the WebView and the navigation bar's buttons go by
+ * (`setBackground`), and which the next start paints before the page is there
+ * (`load`).
  *
  * A change of the font scale recreates the activity, and with it the page,
  * which asks again. The page asks about the keyboard again whenever the app
@@ -95,6 +98,14 @@ public class DisplayPlugin extends Plugin {
         getBridge().executeOnMainThread(() -> paint(getActivity(), getBridge().getWebView(), color));
     }
 
+    /**
+     * Whether an opaque colour is a light one, which takes dark buttons on it: its brightness
+     * (Rec. 601 luma) is in the upper half. The page's frame colours are all close to white or to black.
+     */
+    static boolean isLight(int color) {
+        return 299 * (color >> 16 & 0xFF) + 587 * (color >> 8 & 0xFF) + 114 * (color & 0xFF) >= 128 * 1000;
+    }
+
     private Configuration configuration() {
         return getContext().getResources().getConfiguration();
     }
@@ -142,14 +153,18 @@ public class DisplayPlugin extends Plugin {
 
     /**
      * Capacitor's SystemBars sets the decor view back to the theme's window colour on every
-     * configuration change (night mode, rotation, a keyboard attached). Painted again once every
-     * plugin has had the change: posted, so it runs after SystemBars' own handler.
+     * configuration change (night mode, rotation, a keyboard attached), and the navigation bar's
+     * buttons to the style they had at the start. Painted again once every plugin has had the
+     * change: posted, so it runs after SystemBars' own handler. The colour is read only then: when
+     * the system turns dark the page may have been told first, and its new colour be waiting in the
+     * queue already, which the old one must not be painted over.
      */
     @Override
     protected void handleOnConfigurationChanged(Configuration newConfig) {
         super.handleOnConfigurationChanged(newConfig);
-        Integer color = background;
-        if (color != null) getBridge().executeOnMainThread(() -> paint(getActivity(), getBridge().getWebView(), color));
+        getBridge().executeOnMainThread(() -> {
+            if (background != null) paint(getActivity(), getBridge().getWebView(), background);
+        });
     }
 
     /** Main thread only. */
@@ -158,6 +173,9 @@ public class DisplayPlugin extends Plugin {
         // The window's background is the decor view's. A new drawable, since SystemBars recolours the one it finds.
         window.setBackgroundDrawable(new ColorDrawable(color));
         if (webView != null) webView.setBackgroundColor(color);
+        // The navigation bar shows the window's colour. Its buttons would otherwise keep the style of the
+        // system as the app started (SystemBars): white ones on a light theme if that was dark.
+        WindowCompat.getInsetsController(window, window.getDecorView()).setAppearanceLightNavigationBars(isLight(color));
     }
 
     /** The web app drew its first screen: the splash, held until now (MainActivity), may go. */

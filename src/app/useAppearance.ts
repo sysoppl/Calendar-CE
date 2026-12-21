@@ -27,13 +27,14 @@ export function useAppearance() {
       // (every light theme has a light frame). Until the page gets here, the window's theme keeps them
       // light (android/app/src/main/res/values/styles.xml).
       // Capacitor's SystemBars keeps a style of its own, the system's as the app started, and sets it again on
-      // every rotation: told as well, or a dark theme gets dark icons then. Only for the status bar: before
-      // Android 15 the navigation bar stays light in every theme. First, as it repaints the window too.
+      // every rotation: told as well, or a dark theme gets dark icons then. Only for the status bar: the
+      // navigation bar goes with the colour behind the page, below. First, as it repaints the window too.
       if (isAndroid) void SystemBars.setStyle({ style: def.dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light, bar: SystemBarType.StatusBar }).catch(() => {});
       void StatusBar.setStyle({ style: def.dark ? Style.Dark : Style.Light }).catch(() => {});
       void StatusBar.setBackgroundColor({ color: def.tokens.frameBg }).catch(() => {});
       // And the app paints the frame colour behind the page, so that no light window shows below it
-      // while the keyboard slides in (src/lib/display.ts).
+      // while the keyboard slides in, and gives the navigation bar buttons that stand out on it
+      // (src/lib/display.ts).
       tellBackground(def.tokens.frameBg);
     }
   }, [themeMode, theme, lightTheme, darkTheme, accentColor, prefersDark]);
