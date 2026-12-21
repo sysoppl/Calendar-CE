@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { App as CapApp } from '@capacitor/app';
+import { SystemBars, SystemBarsStyle, SystemBarType } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { useData } from '@/store/data';
 import { useSettings } from '@/store/settings';
@@ -8,7 +9,7 @@ import { applyFont, fontById } from '@/theme/fonts';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { refreshSystemFontScale, useTextScale } from '@/hooks/useTextScale';
 import { useDictionaryCount, useLang } from '@/i18n';
-import { isNative } from '@/lib/platform';
+import { isAndroid, isNative } from '@/lib/platform';
 import { tellBackground } from '@/lib/display';
 
 /** Applies theme, font, shape, density and text size to the document. */
@@ -25,6 +26,10 @@ export function useAppearance() {
       // The system bars take the frame's colour: light icons on a dark theme, dark ones on a light theme
       // (every light theme has a light frame). Until the page gets here, the window's theme keeps them
       // light (android/app/src/main/res/values/styles.xml).
+      // Capacitor's SystemBars keeps a style of its own, the system's as the app started, and sets it again on
+      // every rotation: told as well, or a dark theme gets dark icons then. Only for the status bar: before
+      // Android 15 the navigation bar stays light in every theme. First, as it repaints the window too.
+      if (isAndroid) void SystemBars.setStyle({ style: def.dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light, bar: SystemBarType.StatusBar }).catch(() => {});
       void StatusBar.setStyle({ style: def.dark ? Style.Dark : Style.Light }).catch(() => {});
       void StatusBar.setBackgroundColor({ color: def.tokens.frameBg }).catch(() => {});
       // And the app paints the frame colour behind the page, so that no light window shows below it

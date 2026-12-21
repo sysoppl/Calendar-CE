@@ -10,8 +10,11 @@
 
     <!-- The window the web app runs in. Light, as the default theme, from the first frame: the
          window and the system bars carry the frame colour of Daylight until the page paints and
-         sets the bars for the theme it shows (src/app/useAppearance.ts). -->
-    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">
+         sets the bars for the theme it shows (src/app/useAppearance.ts).
+         DayNight all the same: the WebView answers `prefers-color-scheme` from this theme's
+         isLightTheme, so under a Light parent "Follow the system" never sees a dark system.
+         It also draws the lists and dialogs the system shows over the page. -->
+    <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>

@@ -93,11 +93,26 @@ describe('the first frame', () => {
     expect(JSON.parse(read('capacitor.config.json')).backgroundColor.toUpperCase()).toBe(surface);
     for (const file of [`${RES}/values/styles.xml`, `${RES}/values-v27/styles.xml`]) {
       const styles = read(file);
-      const window = /<style name="AppTheme.NoActionBar" parent="Theme.AppCompat.Light.NoActionBar">([\s\S]*?)<\/style>/.exec(styles)?.[1] ?? '';
+      const window = /<style name="AppTheme.NoActionBar" parent="[^"]+">([\s\S]*?)<\/style>/.exec(styles)?.[1] ?? '';
       expect(window, file).toContain('<item name="android:windowBackground">@color/surface</item>');
       expect(window, file).toContain('<item name="android:windowLightStatusBar">true</item>');
     }
     expect(read(`${RES}/values-v27/styles.xml`)).toContain('<item name="android:windowLightNavigationBar">true</item>');
+  });
+
+  it('sits in a DayNight window, so that the page is told when the system turns dark', () => {
+    // The WebView answers `prefers-color-scheme` from the window theme's isLightTheme: with a Light
+    // parent it says light on a dark system too, and "Follow the system" stays light.
+    for (const file of [`${RES}/values/styles.xml`, `${RES}/values-v27/styles.xml`]) {
+      expect(read(file), file).toContain('<style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">');
+      expect(read(file), file).not.toContain('isLightTheme">');
+    }
+    // No other set of resources gives the window another theme.
+    const themed = files(RES).filter((file) => file.endsWith('.xml') && read(file).includes('name="AppTheme.NoActionBar"'));
+    expect(themed.sort()).toEqual([`${RES}/values-v27/styles.xml`, `${RES}/values/styles.xml`]);
+    // The activity takes the change itself: the page is told, not loaded again.
+    const activity = /<activity\b[^>]*android:name="\.MainActivity"[^>]*>/.exec(read('android/app/src/main/AndroidManifest.xml'))?.[0] ?? '';
+    expect(/android:configChanges="([^"]*)"/.exec(activity)?.[1].split('|')).toContain('uiMode');
   });
 
   it('shows a light splash with the icon on its paper disc, on every Android version', () => {
