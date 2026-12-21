@@ -1,6 +1,6 @@
 # The base image by digest, so that a moved tag changes nothing unnoticed;
-# bump both together (node:24-alpine, multi-platform index, 2026-12-08).
-ARG NODE_IMAGE=node:24-alpine@sha256:c20202e30389495313c0525dea9595a486ff2b09dda6bdf40bf95706e2498a54
+# bump both together (node:24-alpine, multi-platform index, 2026-12-21).
+ARG NODE_IMAGE=node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f
 
 # --- build ---------------------------------------------------------------
 # The bundle is the same for every platform, so it is built once on the
