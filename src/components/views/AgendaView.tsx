@@ -1,6 +1,6 @@
 import { useMemo, useRef } from 'react';
 import { addDays, startOfDay } from 'date-fns';
-import { MapPin, Repeat, CalendarX2, Check } from 'lucide-react';
+import { MapPin, Repeat, CalendarX2, Check, CloudUpload } from 'lucide-react';
 import { useCalendarMap, useOccurrences, useTasks } from '@/hooks/useCalendarData';
 import { useFormat } from '@/hooks/useFormat';
 import { useNow } from '@/hooks/useNow';
@@ -9,6 +9,7 @@ import { isSameDay, viewRange } from '@/lib/date';
 import { openEditTask, toggleTask } from '@/lib/actions';
 import { taskItemKey, tasksInRange } from '@/lib/ical/tasks';
 import type { Occurrence, Task } from '@/lib/ical/types';
+import { useData } from '@/store/data';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import { useT } from '@/i18n';
@@ -20,6 +21,7 @@ type Row = { kind: 'event'; occ: Occurrence } | { kind: 'task'; task: Task };
 
 export function AgendaView() {
   const t = useT();
+  const unsent = useData((s) => s.unsent);
   const fmt = useFormat();
   const now = useNow();
   const date = useUi((s) => s.date);
@@ -106,7 +108,10 @@ export function AgendaView() {
                         </button>
                         <button type="button" className="flex min-w-0 flex-1 items-start gap-3 text-left" onClick={() => openEditTask(task)}>
                           <span className="text-text-weak w-[5.5rem] shrink-0 pt-px text-[0.8125rem] tabular-nums sm:w-28">{task.dueAllDay ? '' : fmt.time(task.due!)}</span>
-                          <span className={`block min-w-0 flex-1 truncate font-semibold ${task.completed ? 'text-text-weak line-through' : ''}`}>{task.title || t('grid.noTitle')}</span>
+                          <span className={`block min-w-0 flex-1 truncate font-semibold ${task.completed ? 'text-text-weak line-through' : ''}`}>
+                            {task.title || t('grid.noTitle')}
+                            {task.objectUrl in unsent && <CloudUpload size={13} role="img" className="text-text-weak ml-1.5 inline-block" aria-label={t('event.unsent')} />}
+                          </span>
                         </button>
                       </li>
                     );
@@ -138,6 +143,7 @@ export function AgendaView() {
                           <span className={`block truncate font-semibold ${past ? 'text-text-weak' : ''} ${occ.status === 'CANCELLED' || declined ? 'line-through' : ''}`}>
                             {shownTitle(occ, t)}
                             {occ.isRecurring && <Repeat size={12} className="text-text-hint ml-1.5 inline-block" />}
+                            {occ.objectUrl in unsent && <CloudUpload size={13} role="img" className="text-text-weak ml-1.5 inline-block" aria-label={t('event.unsent')} />}
                           </span>
                           {!occ.hidden && occ.location && (
                             <span className="text-text-weak flex items-center gap-1 truncate text-[0.8125rem]">

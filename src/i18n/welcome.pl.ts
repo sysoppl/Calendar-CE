@@ -30,7 +30,7 @@ export const welcomePl: Record<keyof typeof welcomeEn, string> = {
   'welcome.caldav.good.3': 'Synchronizacja na każdym urządzeniu, które się z nim łączy',
   'welcome.caldav.caveat.1': 'Prywatność zależy od serwera i od tego, kto nim zarządza',
   'welcome.caldav.caveat.2': 'Konfiguracja wymaga adresu serwera, nazwy użytkownika i hasła',
-  'welcome.caldav.caveat.3': 'Zmiany wymagają połączenia z internetem - bez niego nie zostaną zapisane',
+  'welcome.caldav.caveat.3': 'Bez połączenia nowe wydarzenia i zadania czekają na tym urządzeniu, inne zmiany nie zostaną zapisane',
   'welcome.caldav.caveat.web': 'W przeglądarce połączenie przechodzi przez serwer tej aplikacji, który przekazuje hasło do serwera CalDAV',
   'welcome.caldav.action': 'Połącz z serwerem',
   'welcome.caldav.formTitle': 'Połączenie z serwerem CalDAV',

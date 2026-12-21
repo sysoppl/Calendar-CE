@@ -29,6 +29,7 @@ import { isNative, transportFor } from '@/lib/platform';
 import { readSecret, sealSecret, type SecretFailure } from '@/lib/secretBox';
 import { deleteObjects, deleteObjectsWithPrefix, loadObjects, saveObjects } from '@/lib/storage';
 import { changeAccounts, tabIsCurrent } from '@/lib/tabs';
+import { editUnsent, loadUnsent, ofAccount, whileSending, type UnsentItem } from '@/lib/unsent';
 import { randomCalendarColor } from '@/theme/themes';
 import { useApp } from './app';
 import { beginWrite, tracked } from './pendingWrites';
@@ -144,6 +145,11 @@ interface PersistedData {
 interface DataState extends PersistedData {
   hydrated: boolean;
   objects: Record<string, ObjectMap>;
+  /**
+   * New items waiting for a server that was out of reach, by URL (src/lib/unsent.ts);
+   * those not deleted meanwhile are in `objects` too, without an etag.
+   */
+  unsent: Record<string, UnsentItem>;
   syncing: Record<string, boolean>;
   /** Incremented on every object change; used as a cheap memo key. */
   revision: number;
@@ -167,12 +173,19 @@ interface DataState extends PersistedData {
   showOnlyCalendar: (id: string) => void;
   updateCalendar: (id: string, patch: Partial<Pick<Calendar, 'name' | 'color' | 'description' | 'visible' | 'order'>>) => Promise<void>;
   createCalendar: (accountId: string, input: NewCalendar) => Promise<Calendar>;
-  deleteCalendar: (id: string) => Promise<void>;
+  /**
+   * Refuses a calendar with new items the server does not have yet, which
+   * would be lost with it, unless `withUnsent` says that they may.
+   */
+  deleteCalendar: (id: string, options?: { withUnsent?: boolean }) => Promise<void>;
   /**
    * Applies writes in order; resolves to the URL each op touched. When one
    * fails, the ones before it are taken back as far as that is possible.
+   * A new item whose server is out of reach counts as written: it waits on
+   * this device (`unsent`), unless `mayWait` is false or its calendar lets
+   * none wait.
    */
-  applyOps: (ops: WriteOp[]) => Promise<string[]>;
+  applyOps: (ops: WriteOp[], options?: { mayWait?: boolean }) => Promise<string[]>;
   moveObject: (url: string, targetCalendarId: string, data: string, uid: string) => Promise<void>;
   /** Stores many objects; one whose UID the calendar already has replaces it. Resolves to the number stored. */
   importObjects: (calendarId: string, items: NewObject[], options?: ImportOptions) => Promise<number>;
@@ -448,6 +461,12 @@ let editClock = 0;
 const unreadable = new Set<string>();
 /** Per account, the calendars its last sync could not bring up to date. */
 const stale = new Map<string, Set<string>>();
+/** Accounts whose server the last request to it did not reach: a new item then waits without trying first (a try can take 20 seconds). */
+const outOfReach = new Set<string>();
+/** Waiting items that did not get through although the server answers, by URL: why, and when to try again. */
+const refusals = new Map<string, { failures: number; until: number; message: string; code: BackendErrorCode }>();
+const REFUSED_WAIT_MS = 30_000;
+const REFUSED_WAIT_MAX_MS = 900_000;
 let initializing: Promise<void> | undefined;
 /**
  * Where items wait that a move took out of their calendar and could not put
@@ -576,10 +595,11 @@ export const useData = create<DataState>()(
         set((s) => ({ objects: { ...s.objects, [calId]: map }, revision: s.revision + 1 }));
       };
 
-      /** Writes a calendar's objects as they are now to IndexedDB; rejects when that fails. */
+      /** Writes a calendar's objects as they are now to IndexedDB, without those that wait (they have a list of their own); rejects when that fails. */
       const storeObjects = (calId: string): Promise<void> => {
-        const map = get().objects[calId];
-        return map ? saveObjects(calId, Object.values(map)) : Promise.resolve();
+        const { objects, unsent } = get();
+        const map = objects[calId];
+        return map ? saveObjects(calId, Object.values(map).filter((o) => !unsent[o.url])) : Promise.resolve();
       };
 
       /** The same for copies of what a server has: a failed write costs a download, nothing more. */
@@ -598,6 +618,61 @@ export const useData = create<DataState>()(
           unreadable.delete(id);
           void deleteObjects(id);
         }
+      };
+
+      /** The item waiting at `url`, unless what waits is its deletion. */
+      const waitingAt = (url: string): UnsentItem | undefined => {
+        const item = get().unsent[url];
+        return item && !item.gone ? item : undefined;
+      };
+
+      /**
+       * Shows the list of waiting items as it is stored now. One that is no
+       * longer on it goes (this or another tab sent or deleted it), and its
+       * calendar is listed afresh by the next sync; so is one that had
+       * nothing downloaded yet, which must not pass for up to date now.
+       */
+      const takeUnsent = (list: UnsentItem[]) => {
+        set((s) => {
+          const unsent = Object.fromEntries(list.map((i) => [i.url, i]));
+          const objects = { ...s.objects };
+          const afresh = new Set<string>();
+          for (const { url, calendarId: calId, data, gone } of list) {
+            const now = objects[calId]?.[url];
+            if (gone || (now?.data === data && now.etag === '') || !s.calendars.some((c) => c.id === calId)) continue;
+            if (!objects[calId]) afresh.add(calId);
+            objects[calId] = { ...objects[calId], [url]: { url, etag: '', calendarId: calId, data } };
+          }
+          for (const { url, calendarId: calId, data } of Object.values(s.unsent)) {
+            const now = objects[calId]?.[url];
+            // One the server has by now carries an etag and stays.
+            if ((unsent[url] && !unsent[url].gone) || !now || now.etag !== '' || now.data !== data) continue;
+            const { [url]: _gone, ...rest } = objects[calId];
+            objects[calId] = rest;
+            afresh.add(calId);
+          }
+          return {
+            unsent,
+            objects,
+            calendars: afresh.size ? s.calendars.map((c) => (afresh.has(c.id) ? { ...c, ctag: undefined, syncToken: undefined } : c)) : s.calendars,
+            revision: s.revision + 1,
+          };
+        });
+      };
+
+      /** Changes the stored list of waiting items and shows the result; rejects when it could not be stored. */
+      const changeUnsent = async (edit: (list: UnsentItem[]) => UnsentItem[]): Promise<void> => {
+        const list = await editUnsent(edit).catch((err) => {
+          console.warn('Could not store the items to send', errorKind(err));
+          throw new Error(t('data.storageWrite'));
+        });
+        takeUnsent(list);
+      };
+
+      /** Forgets the waiting items that `which` picks: their calendar or account is gone from here. */
+      const dropUnsent = async (which: (item: UnsentItem) => boolean): Promise<void> => {
+        if (!Object.values(get().unsent).some(which) && !(await loadUnsent())?.some(which)) return;
+        await changeUnsent((list) => list.filter((i) => !which(i))).catch(() => {});
       };
 
       const findCalendarByObject = (url: string): Calendar | undefined => {
@@ -648,11 +723,24 @@ export const useData = create<DataState>()(
             order: mine?.order ?? rc.order ?? prev?.order ?? 100 + i,
           } satisfies Calendar;
         });
-        const removed = existing.filter((c) => !merged.some((m) => m.id === c.id));
+        const missing = existing.filter((c) => !merged.some((m) => m.id === c.id));
+        // Items made here that the server never got are in no other place: a
+        // calendar that has some stays with them alone, for the user to move
+        // or delete them.
+        const waits = (c: Calendar) => Object.values(get().unsent).some((i) => !i.gone && i.calendarId === c.id);
+        const kept = missing.filter(waits);
+        const removed = missing.filter((c) => !waits(c));
         set((s) => ({
-          calendars: [...s.calendars.filter((c) => c.accountId !== account.id), ...merged],
+          calendars: [...s.calendars.filter((c) => c.accountId !== account.id), ...merged, ...kept.map((c) => ({ ...c, ctag: undefined, syncToken: undefined }))],
         }));
         dropObjects(removed.map((c) => c.id));
+        for (const c of kept) {
+          const map = get().objects[c.id] ?? {};
+          const own = Object.fromEntries(Object.entries(map).filter(([url]) => waitingAt(url)));
+          if (Object.keys(own).length === Object.keys(map).length) continue;
+          setObjects(c.id, own);
+          cacheObjects(c.id);
+        }
         // The account's first calendars (it was just added): new items may go there now.
         if (!existing.length && merged.length) fillDefaultCalendars();
         return merged;
@@ -690,6 +778,12 @@ export const useData = create<DataState>()(
           changed = refs.filter((r) => snapshot[r.url]?.etag !== r.etag);
           deleted = Object.keys(snapshot).filter((u) => !seen.has(u));
         }
+        // What waits here is newer than anything the server has at its address,
+        // and is not missing there because somebody deleted it.
+        const waits = (url: string) => url in get().unsent;
+        const passed = changed.some((c) => waits(c.url));
+        changed = changed.filter((c) => !waits(c.url));
+        deleted = deleted.filter((u) => !waits(u));
         const fetched = changed.length ? await backend.getObjects(remote.remoteId, changed.map((c) => c.url)) : [];
         if (!alive()) return;
 
@@ -698,8 +792,8 @@ export const useData = create<DataState>()(
         // than what the server told us, and stays.
         const now = get().objects[cal.id] ?? {};
         const next: ObjectMap = { ...now };
-        const untouched = (url: string) => now[url] === snapshot[url] && !writing.has(url);
-        let raced = false;
+        const untouched = (url: string) => now[url] === snapshot[url] && !writing.has(url) && !waits(url);
+        let raced = passed;
         for (const url of deleted) {
           if (untouched(url)) delete next[url];
           else raced = true;
@@ -751,10 +845,131 @@ export const useData = create<DataState>()(
           const held = (c: Calendar) => Object.values(get().objects[c.id] ?? {}).some((o) => uidOf(o) === uid);
           // A calendar that is gone took the item with it.
           if (cal && !get().calendars.some((c) => c.accountId === accountId && held(c))) {
-            await get().applyOps([{ type: 'create', calendarId: cal.id, uid, data: item.data }]);
+            await get().applyOps([{ type: 'create', calendarId: cal.id, uid, data: item.data }], { mayWait: false });
           }
           await editRestores((list) => list.filter((o) => o.url !== item.url));
         }
+      };
+
+      /**
+       * Creates a waiting item on the server. Where an earlier try got
+       * through without its answer (`sent`), the server refuses a second one
+       * at the same address, and what it has is ours: taken as it is, as
+       * another device may have changed it since, unless it was changed here.
+       */
+      const createUnsent = async (backend: CalendarBackend, cal: Calendar, item: UnsentItem): Promise<RemoteObject | null> => {
+        try {
+          return await backend.putObject(cal, item.url, item.data, 'create');
+        } catch (err) {
+          if (!item.sent || !(err instanceof BackendError && (err.code === 'conflict' || err.uidConflict))) throw err;
+          const [there] = await backend.getObjects(cal.remoteId ?? '', [item.url]);
+          const uid = uidOf({ ...item, etag: '' });
+          if (!there || !uid || uidOf({ ...there, calendarId: cal.id }) !== uid) throw err;
+          return item.edited ? backend.putObject(cal, item.url, item.data, 'update', there.etag || undefined) : there;
+        }
+      };
+
+      /**
+       * Sends the account's waiting items, once its calendars were listed (so
+       * the server is there, takes the password and names the calendars). An
+       * item leaves the list only after the server took it. One it refuses
+       * stays, is tried again ever more rarely, and is said on the account
+       * through `report`; it never keeps the calendars from syncing.
+       */
+      const sendUnsent = async (backend: CalendarBackend, accountId: string, alive: () => boolean, full: boolean, listed: Set<string>, report: (calendarId: string, message: string, code: BackendErrorCode) => void) => {
+        const list = await loadUnsent();
+        if (!list || !alive() || (!list.length && !Object.keys(get().unsent).length)) return;
+        takeUnsent(list);
+        const mine = list.filter(ofAccount(accountId));
+        if (!mine.length) return;
+
+        /** One try; true when the item was changed here meanwhile and needs another. */
+        const send = async (cal: Calendar, url: string): Promise<boolean> => {
+          let item: UnsentItem | undefined;
+          await changeUnsent((items) => items.map((i) => (i.url === url ? { ...(item = i), sent: true as const } : i)));
+          if (!item) return false;
+          const { data, gone, sent } = item;
+          hold(writing, url);
+          try {
+            let saved: RemoteObject | null = null;
+            try {
+              if (gone) await backend.deleteObject(url);
+              else saved = await createUnsent(backend, cal, item);
+            } catch (err) {
+              // Refused in so many words, so it is not there.
+              const status = err instanceof BackendError ? (err.status ?? 0) : 0;
+              if (!sent && status >= 400 && status < 500 && status !== 408) {
+                await changeUnsent((items) => items.flatMap((i) => (i.url !== url ? [i] : i.gone ? [] : [{ url, calendarId: i.calendarId, data: i.data }])));
+              }
+              throw err;
+            }
+            if (!alive()) return false;
+            let changed = false;
+            const same = (i: UnsentItem) => i.gone === gone && i.data === data;
+            // Shown as the server has it before it leaves the list, so that it never disappears in between.
+            const now = get().unsent[url];
+            if (saved && now && same(now) && calendarById(cal.id)) {
+              setObjects(cal.id, { ...get().objects[cal.id], [url]: { url, etag: saved.etag, calendarId: cal.id, data: saved.data } });
+            }
+            await changeUnsent((items) =>
+              items.flatMap((i) => {
+                if (i.url !== url) return [i];
+                if (same(i)) return [];
+                changed = true;
+                return [{ ...i, sent: true as const, ...(i.gone ? {} : { edited: true as const }) }];
+              }),
+            );
+            refusals.delete(url);
+            cacheObjects(cal.id);
+            return changed;
+          } finally {
+            release(writing, url);
+          }
+        };
+
+        await whileSending(accountId, async () => {
+          for (const { url, calendarId: calId } of mine) {
+            if (!alive()) return;
+            const cal = calendarById(calId);
+            const item = get().unsent[url];
+            if (!item) continue;
+            // A deletion with nowhere left to go, or that this calendar no longer takes: what the server has there, if
+            // anything, is shown again by the sync that follows.
+            if (item.gone && (!cal || !listed.has(calId) || !backend.keepsUnsent?.(cal) || !canDeleteItems(cal))) {
+              await dropUnsent((i) => i.url === url && !!i.gone);
+              continue;
+            }
+            if (!cal) continue;
+            // Not there any more, or not in a form that lets items wait: they never go anywhere but where they were meant to.
+            if (!listed.has(calId) || !backend.keepsUnsent?.(cal)) {
+              report(calId, t('unsent.calendarGone', { name: cal.name }), 'other');
+              continue;
+            }
+            const refused = refusals.get(url);
+            if (refused && !full && Date.now() < refused.until) {
+              report(calId, refused.message, refused.code);
+              continue;
+            }
+            try {
+              if (cal.readOnly && !item.gone) throw new BackendError('forbidden', t('data.readOnly', { name: cal.name }));
+              for (let round = 0; round < 3 && (await send(cal, url)); round++);
+            } catch (err) {
+              if (isBackendError(err, 'auth', 'locked')) throw err;
+              // Refused for good: as above. There is nothing here to show the refusal on.
+              if (get().unsent[url]?.gone && isBackendError(err, 'forbidden')) {
+                await dropUnsent((i) => i.url === url && !!i.gone);
+                continue;
+              }
+              const failures = (refused?.failures ?? 0) + 1;
+              const message = t('unsent.refused', { name: cal.name, error: errorText(err) });
+              const code = errorCodeOf(err);
+              refusals.set(url, { failures, until: Date.now() + Math.min(REFUSED_WAIT_MS * 2 ** Math.min(failures - 1, 10), REFUSED_WAIT_MAX_MS), message, code });
+              report(calId, message, code);
+              // The connection broke: the others would not get through now either.
+              if (isBackendError(err, 'network')) return;
+            }
+          }
+        });
       };
 
       const runSync = async (accountId: string, full: boolean) => {
@@ -781,6 +996,7 @@ export const useData = create<DataState>()(
         try {
           const listedFrom = editClock;
           const listed = await backend.listCalendars();
+          outOfReach.delete(accountId);
           if (!alive()) return;
           const remote = listed.filter((rc, i) => listed.findIndex((o) => o.remoteId === rc.remoteId) === i);
           const merged = mergeRemoteCalendars(account, remote, listedFrom);
@@ -789,6 +1005,14 @@ export const useData = create<DataState>()(
           let errorCode: BackendErrorCode | undefined;
           const failed = new Set<string>();
           stale.set(accountId, failed);
+          if (backend.keepsUnsent) {
+            await sendUnsent(backend, accountId, alive, full, new Set(merged.map((c) => c.id)), (calId, message, code) => {
+              failed.add(calId);
+              if (!errors.includes(message)) errors.push(message);
+              errorCode ??= code;
+            });
+            if (!alive()) return;
+          }
           await Promise.all(
             merged.map(async (cal) => {
               const rc = remote.find((r) => r.remoteId === cal.remoteId)!;
@@ -805,6 +1029,7 @@ export const useData = create<DataState>()(
           if (alive()) patchAccount(accountId, { lastSync: Date.now(), error: errors.length ? errors.join('\n') : undefined, errorCode: errors.length ? errorCode : undefined });
           if (alive()) void putBack(accountId).catch((err) => console.warn('Could not put back moved items', errorKind(err)));
         } catch (err) {
+          if (isBackendError(err, 'network') && err.unreachable) outOfReach.add(accountId);
           if (alive()) patchAccount(accountId, { error: errorText(err), errorCode: errorCodeOf(err) });
           throw err;
         } finally {
@@ -818,10 +1043,15 @@ export const useData = create<DataState>()(
         await get().syncAccount(accountId);
       };
 
-      /** The calendar and its backend, for a write. A read-only calendar takes none. */
-      const writable = (cal: Calendar | undefined, missing: 'data.calendarMissing' | 'data.itemMissing'): { cal: Calendar; backend: CalendarBackend } => {
+      /**
+       * The calendar and its backend, for a write. A read-only calendar takes
+       * none, except where `deleting` a whole object and its backend still
+       * takes deletions (`canDeleteItems`), or the object only waits here
+       * (`waiting`).
+       */
+      const writable = (cal: Calendar | undefined, missing: 'data.calendarMissing' | 'data.itemMissing', deleting = false, waiting = false): { cal: Calendar; backend: CalendarBackend } => {
         if (!cal) throw new Error(t(missing));
-        if (cal.readOnly) throw new Error(t('data.readOnly', { name: cal.name }));
+        if (cal.readOnly && !(deleting && (waiting || canDeleteItems(cal)))) throw new Error(t('data.readOnly', { name: cal.name }));
         const account = accountById(cal.accountId);
         if (!account) throw new Error(t('data.accountMissing'));
         const backend = backendFor(account);
@@ -829,11 +1059,53 @@ export const useData = create<DataState>()(
         return { cal, backend };
       };
 
-      /** One write, shown at once and taken back when the backend refuses it. */
-      const writeObject = async (cal: Calendar, backend: CalendarBackend, url: string, change: Change): Promise<Applied> => {
+      /** Starts a sync, which sends what waits. Whoever asked does not wait for it, nor hears of a failure. */
+      const sendSoon = (accountId: string) => void get().syncAccount(accountId).catch(() => {});
+
+      /** Puts a new item on the list of those to send. `sent`: a request with it went out, and its answer did not come. */
+      const keepUnsent = (cal: Calendar, url: string, data: string, sent: boolean): Promise<void> =>
+        changeUnsent((items) => {
+          // The account may have been removed while the server was tried: nothing of it is kept then.
+          if (!calendarById(cal.id)) throw new Error('The calendar is gone');
+          const before = items.find((i) => i.url === url);
+          const item: UnsentItem = { url, calendarId: cal.id, data, ...(sent || before?.sent ? { sent: true } : {}), ...(before?.sent ? { edited: true } : {}) };
+          return [...items.filter((i) => i.url !== url), item];
+        });
+
+      /** Changes or deletes an item that only waits here: nothing goes to the server but, soon, the result. */
+      const writeUnsent = async (cal: Calendar, url: string, change: Exclude<Change, { type: 'create' }>): Promise<Applied> => {
+        const previous = get().objects[cal.id]?.[url];
+        let found = false;
+        await changeUnsent((items) =>
+          items.flatMap((i): UnsentItem[] => {
+            if (i.url !== url || i.gone) return [i];
+            found = true;
+            if (change.type === 'update') return [{ ...i, data: change.data, ...(i.sent ? { edited: true } : {}) }];
+            // The server may have it already: it is deleted there too then.
+            return i.sent ? [{ url, calendarId: i.calendarId, data: '', sent: true, gone: true }] : [];
+          }),
+        );
+        refusals.delete(url);
+        // The sync brings what another tab sent; without a connection it fails quietly.
+        sendSoon(cal.accountId);
+        if (!found) throw new BackendError('conflict', t('dav.item.changed'));
+        return { calendarId: cal.id, url, type: change.type, previous };
+      };
+
+      /** One write, shown at once and taken back when the backend refuses it. `mayWait`: a new item may wait for a server out of reach. */
+      const writeObject = async (cal: Calendar, backend: CalendarBackend, url: string, change: Change, mayWait = true): Promise<Applied> => {
+        if (change.type !== 'create' && waitingAt(url)) return writeUnsent(cal, url, change);
         const previous = get().objects[cal.id]?.[url];
         // The URL follows from the UID, so this is the same item a second time.
         if (change.type === 'create' && previous) throw new BackendError('conflict', t('data.itemExists'));
+
+        const waits = change.type === 'create' && mayWait && !!backend.keepsUnsent?.(cal);
+        // Not reached a moment ago, or deleted here before the server could be told: the next sync settles it.
+        if (change.type === 'create' && waits && (outOfReach.has(cal.accountId) || get().unsent[url])) {
+          await keepUnsent(cal, url, change.data, false);
+          sendSoon(cal.accountId);
+          return { calendarId: cal.id, url, type: 'create' };
+        }
 
         const show = (obj: RawObject | undefined) => {
           if (!calendarById(cal.id)) return;
@@ -863,6 +1135,14 @@ export const useData = create<DataState>()(
           // Stored but not readable back; the next sync fetches it.
           if (change.type !== 'delete' && !saved) void get().syncAccount(cal.accountId).catch(() => {});
         } catch (err) {
+          if (change.type === 'create' && waits && isBackendError(err, 'network') && err.unreachable) {
+            outOfReach.add(cal.accountId);
+            const kept = await keepUnsent(cal, url, change.data, true).then(
+              () => true,
+              () => false,
+            );
+            if (kept) return { calendarId: cal.id, url, type: 'create' };
+          }
           show(previous);
           cacheObjects(cal.id);
           if (isBackendError(err, 'conflict')) void get().syncAccount(cal.accountId).catch(() => {});
@@ -873,12 +1153,12 @@ export const useData = create<DataState>()(
         return { calendarId: cal.id, url, type: change.type, previous };
       };
 
-      const applyOne = async (op: WriteOp): Promise<Applied> => {
+      const applyOne = async (op: WriteOp, mayWait: boolean): Promise<Applied> => {
         if (op.type === 'create') {
           const { cal, backend } = writable(calendarById(op.calendarId), 'data.calendarMissing');
-          return writeObject(cal, backend, backend.objectUrl(cal, op.uid), { type: 'create', data: op.data });
+          return writeObject(cal, backend, backend.objectUrl(cal, op.uid), { type: 'create', data: op.data }, mayWait);
         }
-        const { cal, backend } = writable(findCalendarByObject(op.url), 'data.itemMissing');
+        const { cal, backend } = writable(findCalendarByObject(op.url), 'data.itemMissing', op.type === 'delete', !!waitingAt(op.url));
         return writeObject(cal, backend, op.url, op.type === 'delete' ? { type: 'delete', etag: op.etag } : { type: 'update', data: op.data, etag: op.etag });
       };
 
@@ -981,6 +1261,7 @@ export const useData = create<DataState>()(
         // The app has to start whatever happens here; an account without its
         // password says so when it is used.
         await unlockPasswords().catch((err) => console.warn('Could not prepare stored passwords', err));
+        const waiting = await loadUnsent();
         const entries = await Promise.all(get().calendars.map(async (c) => [c, await readObjects(c.id)] as const));
         const objects: Record<string, ObjectMap> = {};
         for (const [cal, map] of entries) {
@@ -998,6 +1279,7 @@ export const useData = create<DataState>()(
         }
         // Anything written while we were loading wins over the cache.
         set((s) => ({ objects: { ...objects, ...s.objects }, hydrated: true, revision: s.revision + 1 }));
+        if (waiting?.length) takeUnsent(waiting);
         get().refreshHolidayCalendars();
       };
 
@@ -1006,6 +1288,7 @@ export const useData = create<DataState>()(
         accounts: [],
         calendars: [],
         objects: {},
+        unsent: {},
         syncing: {},
         revision: 0,
 
@@ -1077,6 +1360,7 @@ export const useData = create<DataState>()(
             // A sync still running for it is on its own now; an account added
             // under the same id must not be told that one covers it.
             syncLocks.delete(id);
+            outOfReach.delete(id);
             const cals = get().calendars.filter((c) => c.accountId === id);
             // An account added again (also under this id) starts without what this one learned.
             if (accountById(id)?.kind === 'caldav') forgetCalDavSignIn(id);
@@ -1103,6 +1387,8 @@ export const useData = create<DataState>()(
               }
             }
             stale.delete(id);
+            // Also what waited to be sent.
+            await dropUnsent(ofAccount(id));
             // So do its calendars' own default notifications.
             dropCalendarAlarms((calId) => calId.startsWith(`${id}|`));
             await Promise.all(cals.map((c) => deleteObjects(c.id)));
@@ -1207,9 +1493,10 @@ export const useData = create<DataState>()(
           return created;
         }),
 
-        deleteCalendar: tracked(async (id) => {
+        deleteCalendar: tracked(async (id, { withUnsent = false } = {}) => {
           const cal = calendarById(id);
           if (!cal) return;
+          if (!withUnsent && unsentCount(get().unsent, (i) => i.calendarId === id)) throw new Error(t('unsent.waiting', { name: cal.name }));
           const account = accountById(cal.accountId);
           hold(editing, id);
           try {
@@ -1228,12 +1515,13 @@ export const useData = create<DataState>()(
           // Its own default notifications go with it.
           dropCalendarAlarms((calId) => calId === id);
           await deleteObjects(id);
+          await dropUnsent((i) => i.calendarId === id);
         }),
 
-        applyOps: tracked(async (ops) => {
+        applyOps: tracked(async (ops, { mayWait = true } = {}) => {
           const applied: Applied[] = [];
           try {
-            for (const op of ops) applied.push(await applyOne(op));
+            for (const op of ops) applied.push(await applyOne(op, mayWait));
           } catch (err) {
             // To the user a batch is one edit (ending a series and starting
             // the one that follows it, say). Half of it is worse than none.
@@ -1253,9 +1541,12 @@ export const useData = create<DataState>()(
           if (source.id === targetCalendarId) return;
           const copy: WriteOp = { type: 'create', calendarId: targetCalendarId, uid, data };
           const remove: WriteOp = { type: 'delete', url, etag: obj.etag };
+          // A copy that waits on this device is not yet worth deleting the
+          // original for, unless that one only waits here itself.
+          const options = { mayWait: !!waitingAt(url) };
           let copied: string;
           try {
-            [copied] = await get().applyOps([copy]);
+            [copied] = await get().applyOps([copy], options);
           } catch (err) {
             // Servers that enforce one UID per account (iCloud, SOGo, ...)
             // reject the copy with a no-uid-conflict precondition. Delete
@@ -1273,10 +1564,10 @@ export const useData = create<DataState>()(
               throw third;
             }
             try {
-              await get().applyOps([copy]);
+              await get().applyOps([copy], options);
             } catch (second) {
               try {
-                await get().applyOps([{ type: 'create', calendarId: source.id, uid, data: obj.data }]);
+                await get().applyOps([{ type: 'create', calendarId: source.id, uid, data: obj.data }], options);
                 await forget();
               } catch (restore) {
                 console.warn('Could not put the item back yet', errorKind(restore));
@@ -1409,8 +1700,13 @@ export const useData = create<DataState>()(
 
           const putOne = async (item: NewObject): Promise<RemoteObject | null> => {
             const existing = held.get(item.uid);
-            if (existing) return backend.putObject(cal, existing.url, item.data, 'update');
-            const url = backend.objectUrl(cal, item.uid);
+            const url = existing?.url ?? backend.objectUrl(cal, item.uid);
+            // One that still waits here is changed here, and sent by a sync.
+            if (get().unsent[url]) {
+              await writeObject(cal, backend, url, { type: waitingAt(url) ? 'update' : 'create', data: item.data });
+              return null;
+            }
+            if (existing) return backend.putObject(cal, url, item.data, 'update');
             try {
               return await backend.putObject(cal, url, item.data, 'create');
             } catch (err) {
@@ -1495,6 +1791,16 @@ onCalDavAuthLearned((accountId, scheme) => {
 /** Whether the items of a calendar can be deleted: it takes changes. */
 export function canDeleteItems(cal: Calendar | undefined): boolean {
   return !!cal && !cal.readOnly;
+}
+
+/** Lets the next sync try the waiting items the server refused, however short ago that was ("Try again"). */
+export function retryUnsent(): void {
+  refusals.clear();
+}
+
+/** How many new events and tasks wait to be sent in the calendars that `where` picks. */
+export function unsentCount(unsent: Record<string, UnsentItem>, where: (item: UnsentItem) => boolean): number {
+  return Object.values(unsent).filter((i) => !i.gone && where(i)).length;
 }
 
 export function calendarsFor(component: ComponentType, calendars: Calendar[]) {

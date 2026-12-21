@@ -35,6 +35,7 @@ function EditorForm({ state }: { state: EventEditorState }) {
   const t = useT();
   const close = () => useUi.getState().openEventEditor(null);
   const calendars = useData((s) => s.calendars);
+  const unsent = useData((s) => !!state.occurrence && state.occurrence.objectUrl in s.unsent);
   const writable = useMemo(() => calendarsFor('VEVENT', calendars).filter((c) => !c.readOnly || c.id === state.calendarId), [calendars, state.calendarId]);
   const [data, setData] = useState<EventData>(state.data);
   const [calendarId, setCalendarId] = useState(state.calendarId);
@@ -94,7 +95,7 @@ function EditorForm({ state }: { state: EventEditorState }) {
       title={state.mode === 'create' ? t('editor.create') : t('editor.editTitle')}
       footer={
         <>
-          {state.mode === 'edit' && state.occurrence && canDeleteItems(calendars.find((c) => c.id === state.occurrence!.calendarId)) && (
+          {state.mode === 'edit' && state.occurrence && (canDeleteItems(calendars.find((c) => c.id === state.occurrence!.calendarId)) || unsent) && (
             <Button
               variant="ghost"
               className="text-danger mr-auto"

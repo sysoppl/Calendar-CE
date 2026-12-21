@@ -148,9 +148,24 @@ describe('The state of an account', () => {
     useSyncStatus.setState({ online: false });
     try {
       await card(account({ password: 'secret', passwordBox: 'v1.a.b', lastSync: Date.now() }));
-      expect(status()?.textContent).toBe("Offline - changes can't be saved");
+      expect(status()?.textContent).toBe('Offline - new events will be sent later');
     } finally {
       useSyncStatus.setState({ online: true });
+    }
+  });
+
+  it('counts what waits to be sent, and says before the account is removed that it would be lost', async () => {
+    const item = (url: string, calendarId: string) => ({ url, calendarId, data: '' });
+    useData.setState({ unsent: { a: item('a', 'acc-1|work'), b: { ...item('b', 'acc-1|work'), gone: true }, c: item('c', 'other|work') } });
+    const confirm = vi.fn(async (_: { message: string }) => false);
+    useUi.setState({ confirm } as never);
+    try {
+      expect(await card(account({ password: 'secret', passwordBox: 'v1.a.b' }))).toContain('Waiting to be sent: 1');
+      document.querySelector<HTMLButtonElement>('button[aria-label="Remove account"]')!.click();
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalled());
+      expect(confirm.mock.calls[0][0].message).toContain('will be lost: 1.');
+    } finally {
+      useData.setState({ unsent: {} });
     }
   });
 

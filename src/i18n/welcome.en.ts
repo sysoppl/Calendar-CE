@@ -29,7 +29,7 @@ export const welcomeEn = {
   'welcome.caldav.good.3': 'Synced on every device that connects to it',
   'welcome.caldav.caveat.1': 'Privacy depends on that server and on who runs it',
   'welcome.caldav.caveat.2': 'Setting up needs the server address, a user name and a password',
-  'welcome.caldav.caveat.3': 'Changes need an internet connection; without one they are not saved',
+  'welcome.caldav.caveat.3': 'Without a connection, new events and tasks wait on this device; other changes are not saved',
   'welcome.caldav.caveat.web': "In the browser, the connection goes through this app's server, which passes your password on to the CalDAV server",
   'welcome.caldav.action': 'Connect a server',
   'welcome.caldav.formTitle': 'Connect a CalDAV server',

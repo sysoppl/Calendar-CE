@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { Check, Repeat } from 'lucide-react';
+import { Check, CloudUpload, Repeat } from 'lucide-react';
 import { DEFAULT_TASK_COLOR, calendarColor, readableText } from '@/lib/color';
 import type { PartStat } from '@/lib/ical/types';
 import type { EventStyle } from '@/store/settings';
@@ -35,8 +35,8 @@ interface TimedChipProps extends ChipState {
   phone?: boolean;
 }
 
-export function TimedChipContent({ title, time, location, color, eventStyle, heightPx, past, tentative, cancelled, reply, recurring, selected, dragging, phone = false }: TimedChipProps) {
-  const { style, textClass, subClass } = chipColors(color, eventStyle, { past: past && !dragging, tentative, cancelled, reply });
+export function TimedChipContent({ title, time, location, color, eventStyle, heightPx, past, tentative, cancelled, unsent, reply, recurring, selected, dragging, phone = false }: TimedChipProps) {
+  const { style, textClass, subClass } = chipColors(color, eventStyle, { past: past && !dragging, tentative, cancelled, unsent, reply });
   const compact = heightPx < 38;
   // On a phone a long title wraps instead: its lines are worth more there than the time below it.
   const lines = phone && !compact ? Math.max(1, Math.floor((heightPx - 8) / TITLE_LINE)) : 1;
@@ -114,12 +114,13 @@ export function EventDot({ color, reply, className = '' }: { color: string; repl
  * declined one has its text in the weaker colour rather than faded out, so the
  * text keeps its contrast.
  */
-export function DotChip({ title, time, color, past, cancelled, reply }: ChipState & { title: string; time: string; color: string }) {
+export function DotChip({ title, time, color, past, cancelled, unsent, reply }: ChipState & { title: string; time: string; color: string }) {
   const declined = reply === 'DECLINED';
   const dim = past || declined;
   return (
     <div className="hover:bg-bg-weak flex h-full items-center gap-1.5 overflow-hidden rounded-md px-1.5 text-[0.75rem]">
       <EventDot color={color} reply={reply} className="h-2 w-2" />
+      {unsent && <CloudUpload size={12} className="text-text-weak shrink-0" aria-hidden />}
       <span className={`shrink-0 tabular-nums ${dim ? 'text-text-hint' : 'text-text-weak'}`}>{time}</span>
       <span className={`truncate font-medium ${dim ? 'text-text-weak' : ''} ${cancelled || declined ? 'line-through' : ''}`}>{title}</span>
     </div>
@@ -136,6 +137,7 @@ export function TaskChip({
   title,
   color,
   completed,
+  unsent,
   onToggle,
   time,
   dense = false,
@@ -143,15 +145,18 @@ export function TaskChip({
   title: string;
   color: string;
   completed: boolean;
+  /** New and still waiting on this device to be sent to its server. */
+  unsent?: boolean;
   onToggle: () => void;
   time?: string;
   dense?: boolean;
 }) {
   const c = calendarColor(color, DEFAULT_TASK_COLOR);
+  const edge = unsent ? 'border-text-weak border-dashed' : 'border-border-weak';
   if (dense) {
     return (
       <div
-        className={`bg-bg border-border-weak flex h-full items-center gap-1 overflow-hidden rounded-sm border pr-px pl-1 text-[0.6875rem] leading-tight font-medium tracking-[-0.01em] ${completed ? 'opacity-60' : ''}`}
+        className={`bg-bg ${edge} flex h-full items-center gap-1 overflow-hidden rounded-sm border pr-px pl-1 text-[0.6875rem] leading-tight font-medium tracking-[-0.01em] ${completed ? 'opacity-60' : ''}`}
       >
         <span data-task-ring aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ boxShadow: `inset 0 0 0 1.5px ${c}`, background: completed ? c : 'transparent' }} />
         <span className={`${CLIP_FADE} flex-1 ${completed ? 'line-through' : ''}`}>{title}</span>
@@ -160,7 +165,7 @@ export function TaskChip({
   }
   return (
     <div
-      className={`bg-bg border-border-weak flex h-full items-center gap-1.5 overflow-hidden rounded-md border px-1.5 text-[0.75rem] ${completed ? 'opacity-60' : ''}`}
+      className={`bg-bg ${edge} flex h-full items-center gap-1.5 overflow-hidden rounded-md border px-1.5 text-[0.75rem] ${completed ? 'opacity-60' : ''}`}
     >
       <button
         type="button"

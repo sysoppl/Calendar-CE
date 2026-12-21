@@ -50,6 +50,18 @@ describe('proxyTransport', () => {
     expect((await failure(proxyAnswer(status, { error: 'The proxy says so in English', code }))).message).toBe(text);
   });
 
+  it.each([
+    ['no answer from the proxy', new TypeError('Failed to fetch'), true],
+    ['a server the proxy cannot reach', proxyAnswer(502, { error: 'Upstream request failed: ECONNREFUSED', code: 'upstream' }), true],
+    ['a server too slow for the proxy', proxyAnswer(504, { error: 'The server did not answer in time', code: 'timeout' }), true],
+    ['a gateway in front of the proxy', proxyAnswer(502, 'Bad gateway', false), true],
+    ['a host the proxy does not serve', proxyAnswer(403, { error: 'Host is not allowed', code: 'host-not-allowed' }), false],
+    ['an address that needs https', proxyAnswer(400, { error: 'https only', code: 'https-required' }), false],
+    ['a refusal that is no JSON', proxyAnswer(400, '<html>Bad request</html>'), false],
+  ] as const)('tells a server out of reach from a refusal (%s)', async (_, answer, unreachable) => {
+    expect((await failure(answer)).unreachable).toBe(unreachable);
+  });
+
   it('passes on refusals it has no text for, and answers that are not JSON, cut short', async () => {
     expect((await failure(proxyAnswer(405, { error: 'Method TRACE is not supported by the proxy', code: 'method' }))).message).toBe('Method TRACE is not supported by the proxy');
     expect((await failure(proxyAnswer(400, '<html><body><h1>Bad request</h1></body></html>'))).message).toBe('Bad request');

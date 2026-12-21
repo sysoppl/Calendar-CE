@@ -61,7 +61,7 @@ vi.mock('@/store/data', async () => {
       if (world.feedFails.has(id)) throw new Error('Feed down');
     },
   }));
-  return { useData };
+  return { useData, retryUnsent: () => {} };
 });
 
 let visibility: DocumentVisibilityState = 'visible';

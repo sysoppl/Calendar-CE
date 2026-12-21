@@ -11,6 +11,7 @@ import { layoutSpans, type SpanBox } from '@/lib/layout';
 import { moveOccurrence, openEditTask, toggleTask } from '@/lib/actions';
 import { taskItemKey, tasksInRange } from '@/lib/ical/tasks';
 import type { Occurrence, Task } from '@/lib/ical/types';
+import { useData } from '@/store/data';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import { useT } from '@/i18n';
@@ -109,6 +110,7 @@ export function MonthView({ peek = false }: { peek?: boolean }) {
  */
 const MonthGrid = memo(function MonthGrid({ month, height, peer }: { month: Date; height: number; peer?: -1 | 1 }) {
   const t = useT();
+  const unsent = useData((s) => s.unsent);
   const fmt = useFormat();
   const now = useNow();
   const mobile = useIsMobile();
@@ -244,7 +246,7 @@ const MonthGrid = memo(function MonthGrid({ month, height, peer }: { month: Date
       const task = b.item.task;
       return (
         <div data-item className="h-full cursor-pointer" onClick={() => openEditTask(task)}>
-          <TaskChip title={task.title || t('grid.noTitle')} color={calendars.get(task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={task.completed} onToggle={() => void toggleTask(task)} dense={compact} />
+          <TaskChip title={task.title || t('grid.noTitle')} color={calendars.get(task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={task.completed} unsent={task.objectUrl in unsent} onToggle={() => void toggleTask(task)} dense={compact} />
         </div>
       );
     }
@@ -286,13 +288,14 @@ const MonthGrid = memo(function MonthGrid({ month, height, peer }: { month: Date
             continuesBefore={b.continuesBefore}
             continuesAfter={b.continuesAfter}
             cancelled={occ.status === 'CANCELLED'}
+            unsent={occ.objectUrl in unsent}
             reply={occ.selfStatus}
             prefix={!occ.allDay && !b.continuesBefore && !compact ? <span className="shrink-0 font-normal opacity-85">{fmt.time(occ.start)}</span> : undefined}
           />
         ) : compact ? (
-          <BarChip dense title={shownTitle(occ, t)} color={colorOf(occ)} eventStyle={settings.eventStyle} past={past} cancelled={occ.status === 'CANCELLED'} reply={occ.selfStatus} />
+          <BarChip dense title={shownTitle(occ, t)} color={colorOf(occ)} eventStyle={settings.eventStyle} past={past} cancelled={occ.status === 'CANCELLED'} unsent={occ.objectUrl in unsent} reply={occ.selfStatus} />
         ) : (
-          <DotChip title={shownTitle(occ, t)} time={fmt.time(occ.start)} color={colorOf(occ)} past={past} cancelled={occ.status === 'CANCELLED'} reply={occ.selfStatus} />
+          <DotChip title={shownTitle(occ, t)} time={fmt.time(occ.start)} color={colorOf(occ)} past={past} cancelled={occ.status === 'CANCELLED'} unsent={occ.objectUrl in unsent} reply={occ.selfStatus} />
         )}
       </button>
     );

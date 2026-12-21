@@ -6,7 +6,7 @@ export const syncEn = {
   'status.synced.server': 'Synced with {name}',
   'status.synced.servers': 'Synced with your servers',
   'status.synced': 'Synced',
-  'status.offline': "Offline - changes can't be saved",
+  'status.offline': 'Offline - new events will be sent later',
   'status.password': 'Enter the password for {name} again',
   'status.unreachable': "Couldn't reach the server",
   'status.error': "Couldn't sync {name}",
@@ -14,6 +14,15 @@ export const syncEn = {
   'status.syncing': 'Syncing…',
   'status.firstSync': 'Getting your calendars…',
   'status.refreshFailed': "Couldn't refresh: {error}",
+
+  // New items that wait on this device until their server can be reached (lib/unsent.ts)
+  'toast.savedUnsent': 'Saved on this device. It will be sent when the server can be reached.',
+  'event.unsent': 'Not on the server yet. It will be sent when the server can be reached.',
+  'unsent.count': 'Waiting to be sent: {n}',
+  'unsent.lost': 'Events and tasks not sent yet will be lost: {n}.',
+  'unsent.refused': '{name}: couldn\'t send a new event or task: {error}',
+  'unsent.calendarGone': '{name}: this calendar is no longer on the server. Move the unsent events and tasks to another calendar, or delete them.',
+  'unsent.waiting': '{name} has new events or tasks that are not sent yet. Try again once they are.',
 
   // Feedback on a change of the settings
   'save.saved': 'Saved',

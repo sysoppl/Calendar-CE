@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { autoUpdate, flip, offset, shift, useFloating, FloatingPortal, size } from '@floating-ui/react';
-import { Pencil, Trash2, Copy, X, MapPin, Users, Bell, CalendarDays as CalendarIcon, AlignLeft, Link2, MoreHorizontal, Download, ClipboardCopy, CircleSlash, Eye, EyeOff, Video, MailQuestion } from 'lucide-react';
+import { Pencil, Trash2, Copy, X, MapPin, Users, Bell, CalendarDays as CalendarIcon, AlignLeft, Link2, MoreHorizontal, Download, ClipboardCopy, CircleSlash, Eye, EyeOff, Video, MailQuestion, CloudUpload } from 'lucide-react';
 import { useUi } from '@/store/ui';
 import { useT, type MessageKey } from '@/i18n';
 import { useFormat } from '@/hooks/useFormat';
@@ -202,7 +202,9 @@ function PopoverBody({ onClose }: { onClose: () => void }) {
   if (!data) return null;
   const color = eventColor(occ.color, calendar?.color);
   const readOnly = calendar?.readOnly;
-  const deletable = canDeleteItems(calendar);
+  // One that only waits here to be sent can go whatever its calendar takes.
+  const unsent = useData((s) => occ.objectUrl in s.unsent);
+  const deletable = canDeleteItems(calendar) || unsent;
   const milestone = milestoneOf(data, occ.start);
 
   // An invitation can be answered when the user is a guest, not the host.
@@ -288,6 +290,12 @@ function PopoverBody({ onClose }: { onClose: () => void }) {
             <div className="text-text-weak flex items-center gap-1.5 text-xs">
               <EyeOff size={13} aria-hidden />
               {t('event.hiddenNote')}
+            </div>
+          )}
+          {unsent && (
+            <div className="text-text-weak flex items-center gap-1.5 text-xs">
+              <CloudUpload size={13} className="shrink-0" aria-hidden />
+              {t('event.unsent')}
             </div>
           )}
           {milestone && data.since && (

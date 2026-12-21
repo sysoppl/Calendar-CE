@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, Plus, MoreHorizontal, Eye, EyeOff, Pencil, Trash2, Focus, RefreshCw, ListTodo, CalendarPlus, Server, Lock, Rss, PartyPopper, PanelLeftClose } from 'lucide-react';
-import { useData, calendarsFor, isGeneratedCalendar, type Calendar } from '@/store/data';
+import { useData, calendarsFor, isGeneratedCalendar, unsentCount, type Calendar } from '@/store/data';
 import { useUi, errorMessage } from '@/store/ui';
 import { useSettings } from '@/store/settings';
 import { t as tr, useT } from '@/i18n';
@@ -285,15 +285,16 @@ function CalendarItem({ calendar }: { calendar: Calendar }) {
 
 export async function confirmDeleteCalendar(calendar: Calendar) {
   const ui = useUi.getState();
+  const waiting = unsentCount(useData.getState().unsent, (i) => i.calendarId === calendar.id);
   const ok = await ui.confirm({
     title: tr('confirm.deleteCalendarTitle'),
-    message: tr('confirm.deleteCalendar', { name: calendar.name }),
+    message: [tr('confirm.deleteCalendar', { name: calendar.name }), ...(waiting ? [tr('unsent.lost', { n: waiting })] : [])].join(' '),
     confirmLabel: tr('confirm.delete'),
     danger: true,
   });
   if (!ok) return;
   try {
-    await useData.getState().deleteCalendar(calendar.id);
+    await useData.getState().deleteCalendar(calendar.id, { withUnsent: waiting > 0 });
     ui.toast(tr('toast.calendarDeleted'), 'success');
   } catch (err) {
     ui.toast(errorMessage(err), 'error');

@@ -32,7 +32,7 @@ export const nativeTransport: Transport = async (req) => {
     // Header values come as fetch() has them, one character per byte (DavHttpPlugin), names in lower case.
     return { status: res.status, headers: new Headers(res.headers), body: res.body, location: res.location, authenticate: res.headers['www-authenticate'] };
   } catch (err) {
-    throw new DavNetworkError(t('dav.native.unreachable', { host: new URL(req.url).host, detail: err instanceof Error ? err.message : String(err) }));
+    throw new DavNetworkError(t('dav.native.unreachable', { host: new URL(req.url).host, detail: err instanceof Error ? err.message : String(err) }), true);
   }
 };
 

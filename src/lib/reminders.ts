@@ -36,6 +36,8 @@ export interface Reminder {
   id: number;
   key: string;
   calendarId: string;
+  /** The item's address in the store. */
+  objectUrl: string;
   at: Date;
   title: string;
   /**
@@ -165,6 +167,7 @@ export function computeReminders(now: Date, horizonMs: number, only?: (calendar:
               id: reminderId(key),
               key,
               calendarId: cal.id,
+              objectUrl: raw.url,
               at,
               title: reminderTitle(shownTitle(occ, t), false),
               start: occ.start,
@@ -193,6 +196,7 @@ export function computeReminders(now: Date, horizonMs: number, only?: (calendar:
             id: reminderId(key),
             key,
             calendarId: cal.id,
+            objectUrl: raw.url,
             at,
             title: reminderTitle(task.title, true),
             start: task.due,
@@ -373,15 +377,26 @@ function scheduleWeb(enabled: boolean) {
   }
 }
 
+/**
+ * The native side's set of the reminders of items that wait to be sent. The
+ * background worker replaces a calendar's set with the reminders of what the
+ * server has, where these are missing; it knows no calendar of this name.
+ */
+const UNSENT_SET = 'unsent';
+
 async function scheduleNative(enabled: boolean) {
   const sets: Record<string, NativeReminder[]> = {};
   // Every calendar gets an entry (possibly empty) so removed reminders are cleared.
-  for (const cal of useData.getState().calendars) sets[cal.id] = [];
+  const { calendars, unsent } = useData.getState();
+  for (const cal of calendars) sets[cal.id] = [];
   if (enabled) {
     // From now on: the native store keeps a late one it has not shown yet
     // itself (ReminderStore.withLate). It knows which it showed, also under
     // the background worker's keys, which are not these.
-    for (const r of computeReminders(new Date(), NATIVE_HORIZON_DAYS * 86400000)) sets[r.calendarId].push(toNativeReminder(r));
+    for (const r of computeReminders(new Date(), NATIVE_HORIZON_DAYS * 86400000)) {
+      const set = r.objectUrl in unsent ? (sets[UNSENT_SET] ??= []) : sets[r.calendarId];
+      set.push(toNativeReminder(r));
+    }
   }
   await NativeReminders.setReminders({ sets, enabled });
   // Turned off, the engine has taken them all down itself.
