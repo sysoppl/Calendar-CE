@@ -658,6 +658,11 @@ In development the proxy may reach a CalDAV server on your own machine (e.g. Rad
 
 ## Release notes
 
+### 1.17.1
+
+- The app is the same as 1.17.0. The release only keeps the version number equal to the hosted edition's, whose website
+  changed. Nothing has to be done when updating.
+
 ### 1.17.0
 
 - **New events and tasks can be made offline** ([Connecting to CalDAV servers](#connecting-to-caldav-servers), "Without a
