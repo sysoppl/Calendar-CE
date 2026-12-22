@@ -658,6 +658,25 @@ In development the proxy may reach a CalDAV server on your own machine (e.g. Rad
 
 ## Release notes
 
+### 1.17.0
+
+- **New events and tasks can be made offline** ([Connecting to CalDAV servers](#connecting-to-caldav-servers), "Without a
+  connection"): one made while your server can't be reached used to fail and was gone. It is now kept on the device,
+  shown with a dashed edge (a small upload icon in the month's dots, the agenda and the task list) and sent with the
+  next sync while the app is open. Until then you can change, move or delete it, and it survives a restart. An answer
+  lost on the way does not create it twice; one the server refuses stays, and the account says why
+  ([#21](https://github.com/sysoppl/Calendar-CE/issues/21)).
+- **What still needs a connection**: changes and deletions of what the server already has. The account's card counts what
+  waits; removing the account and deleting the calendar first say how many items would be lost.
+- **"Follow the system" works on Android**: the app stayed light when the phone was in dark mode
+  ([#19](https://github.com/sysoppl/Calendar-CE/issues/19)). The status and navigation bars also stay readable after a
+  switch, and with 3-button navigation the buttons show in every theme. Lists and dialogs that Android itself draws now
+  go with the phone, also when the app keeps one theme.
+- **Security updates**: the Docker image is built on Node 24.24.0, Node's security release. vite 8.3.8 closes a critical
+  flaw of its development server ([GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)), which only
+  one opened to the network had; the built app and the image were never affected.
+- No setting is new and none has to be changed.
+
 ### 1.16.1
 
 - **CalDAV sign-in with Digest as well as Basic** ([Connecting to CalDAV servers](#connecting-to-caldav-servers),
