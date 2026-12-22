@@ -26,12 +26,15 @@ export interface FakeBackendOptions {
   storesView?: boolean;
   /** Refuse a UID that another calendar already has, like some CalDAV servers. */
   uniqueUids?: boolean;
+  /** Let new objects wait on the device while it is out of reach, like a CalDAV server. */
+  keepsUnsent?: boolean;
 }
 
 const uidIn = (data: string) => /^UID:(.+)$/m.exec(data)?.[1].trim();
 
 export class FakeBackend implements CalendarBackend {
   readonly remote = true;
+  readonly keepsUnsent: () => boolean;
   readonly calendars = new Map<string, StoredCalendar>();
   /** One entry per call: the method, then its main argument. */
   readonly calls: string[] = [];
@@ -45,6 +48,7 @@ export class FakeBackend implements CalendarBackend {
   private ids = 0;
 
   constructor(private readonly options: FakeBackendOptions = {}) {
+    this.keepsUnsent = () => !!options.keepsUnsent;
     if (options.bulk) {
       this.putObjects = async (cal, items, onProgress) => {
         const call = `putObjects ${cal.remoteId} ${items.length}`;

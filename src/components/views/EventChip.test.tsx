@@ -84,6 +84,37 @@ describe('TaskChip', () => {
   });
 });
 
+describe('an event that waits to be sent', () => {
+  const props = { title: 'Dentist', color: '#0a7268' };
+
+  it.each(['filled', 'tonal', 'soft', 'outline'] as const)('has a dashed edge, and its text at full strength (%s)', (eventStyle) => {
+    for (const chip of [
+      draw(h(BarChip, { ...props, eventStyle, unsent: true })),
+      draw(h(TimedChipContent, { ...props, eventStyle, time: '9:00', heightPx: 54, unsent: true })),
+    ]) {
+      expect(chip.style.outline).toContain('dashed');
+      expect(chip.className).not.toContain('opacity');
+    }
+    expect(draw(h(BarChip, { ...props, eventStyle })).style.outline).toBe('');
+  });
+
+  it('has one edge only where the style draws one too', () => {
+    expect(draw(h(BarChip, { ...props, eventStyle: 'outline', unsent: true })).style.boxShadow).toBe('');
+  });
+
+  it('is marked the same when it is a task', () => {
+    for (const dense of [true, false]) {
+      expect(classes(draw(h(TaskChip, { ...props, dense, completed: false, unsent: true, onToggle: () => {} })))).toContain('border-dashed');
+      expect(classes(draw(h(TaskChip, { ...props, dense, completed: false, onToggle: () => {} })))).not.toContain('border-dashed');
+    }
+  });
+
+  it('has a sign beside its dot in the month', () => {
+    expect(draw(h(DotChip, { ...props, time: '9:00', unsent: true })).querySelector('svg')).not.toBeNull();
+    expect(draw(h(DotChip, { ...props, time: '9:00' })).querySelector('svg')).toBeNull();
+  });
+});
+
 describe('DotChip', () => {
   it('shows a past event in the weaker text colour, not faded out', () => {
     const chip = draw(h(DotChip, { title: 'Standup', time: '9:00', color: '#0a7268', past: true }));

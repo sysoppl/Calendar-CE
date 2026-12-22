@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Flag, AlignLeft, ListTodo, Repeat, Bell, ListTree, X, Gauge, Plus } from 'lucide-react';
+import { CalendarClock, Flag, AlignLeft, ListTodo, Repeat, Bell, ListTree, X, Gauge, Plus, CloudUpload } from 'lucide-react';
 import { useUi, type TaskEditorState } from '@/store/ui';
 import { calendarsFor, canDeleteItems, useData } from '@/store/data';
 import { useT } from '@/i18n';
@@ -43,6 +43,7 @@ function TaskForm({ state }: { state: TaskEditorState }) {
   const calendars = useData((s) => s.calendars);
   const lists = useMemo(() => calendarsFor('VTODO', calendars).filter((c) => !c.readOnly || c.id === state.calendarId), [calendars, state.calendarId]);
   const allTasks = useTasks({ includeHidden: true });
+  const unsent = useData((s) => !!state.objectUrl && state.objectUrl in s.unsent);
   const [data, setData] = useState<TaskData>(state.data);
   const [calendarId, setCalendarId] = useState(state.calendarId);
   const [saving, setSaving] = useState(false);
@@ -95,7 +96,7 @@ function TaskForm({ state }: { state: TaskEditorState }) {
       title={state.mode === 'create' ? t('tasks.newTitle') : t('tasks.editTitle')}
       footer={
         <>
-          {state.mode === 'edit' && state.objectUrl && canDeleteItems(calendars.find((c) => c.id === state.calendarId)) && (
+          {state.mode === 'edit' && state.objectUrl && (canDeleteItems(calendars.find((c) => c.id === state.calendarId)) || unsent) && (
             <Button
               variant="ghost"
               className="text-danger mr-auto"
@@ -121,6 +122,12 @@ function TaskForm({ state }: { state: TaskEditorState }) {
           void submit();
         }}
       >
+        {unsent && (
+          <p className="text-text-weak flex items-center gap-1.5 text-xs">
+            <CloudUpload size={13} className="shrink-0" aria-hidden />
+            {t('event.unsent')}
+          </p>
+        )}
         <div className="flex items-center gap-3">
           <button
             type="button"

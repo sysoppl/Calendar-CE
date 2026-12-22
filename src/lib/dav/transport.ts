@@ -59,9 +59,16 @@ export class DavHttpError extends Error {
 }
 
 export class DavNetworkError extends Error {
-  constructor(message: string) {
+  /**
+   * The server could not be reached, or its answer did not arrive: the same
+   * request may well go through later. Unset for an address or a redirect
+   * that is refused, which it would be again.
+   */
+  unreachable: boolean;
+  constructor(message: string, unreachable = false) {
     super(message);
     this.name = 'DavNetworkError';
+    this.unreachable = unreachable;
   }
 }
 
@@ -76,7 +83,7 @@ export const directTransport: Transport = async (req) => {
       cache: 'no-store',
     });
   } catch (err) {
-    throw new DavNetworkError(t('dav.direct.unreachable', { host: new URL(req.url).host, detail: err instanceof Error ? err.message : String(err) }));
+    throw new DavNetworkError(t('dav.direct.unreachable', { host: new URL(req.url).host, detail: err instanceof Error ? err.message : String(err) }), true);
   }
   // The browser follows redirects by itself here. Current ones drop the
   // Authorization header when the target is another origin; an answer that
@@ -184,6 +191,18 @@ const PROXY_MESSAGES: Record<string, MessageKey> = {
   misdirected: 'dav.proxy.misdirected',
 };
 
+/** Those of them that pass: no connection to the server, or too much asked of the proxy just now. */
+const PROXY_PASSING = new Set(['upstream', 'timeout', 'rate-limited', 'busy']);
+
+function proxyCode(body: string): string {
+  try {
+    const code: unknown = JSON.parse(body)?.code;
+    return typeof code === 'string' ? code : '';
+  } catch {
+    return '';
+  }
+}
+
 /**
  * How much of an answer its one-line summary is made from. Stripping tags is
  * quadratic on a long run of '<' without '>', so only the start is read.
@@ -234,21 +253,21 @@ export function proxyTransport(proxyUrl = '/dav-proxy'): Transport {
         cache: 'no-store',
       });
     } catch {
-      throw new DavNetworkError(t('dav.proxy.unreachable'));
+      throw new DavNetworkError(t('dav.proxy.unreachable'), true);
     }
     try {
       // Streamed by the proxy: a transfer cut off half-way fails here.
       body = await res.text();
     } catch (err) {
-      throw new DavNetworkError(t('dav.proxy.cut', { detail: err instanceof Error ? err.message : String(err) }));
+      throw new DavNetworkError(t('dav.proxy.cut', { detail: err instanceof Error ? err.message : String(err) }), true);
     }
     // Answers produced by the proxy itself (blocked host, upstream down, ...).
-    if (res.headers.has('x-dav-proxy-error')) throw new DavNetworkError(proxyMessage(body, req.url));
+    if (res.headers.has('x-dav-proxy-error')) throw new DavNetworkError(proxyMessage(body, req.url), PROXY_PASSING.has(proxyCode(body)));
     // The proxy marks what it relays. A gateway error without the mark comes
     // from a reverse proxy in front of the app's server, which is down; the
     // calendar server's own errors go on to the client to be worded there.
     if (!res.headers.has('x-dav-proxy-relay') && [502, 503, 504].includes(res.status)) {
-      throw new DavNetworkError(t('dav.proxy.unreachable'));
+      throw new DavNetworkError(t('dav.proxy.unreachable'), true);
     }
     return {
       status: res.status,

@@ -116,6 +116,8 @@
 **Storage**
 - **On this device**: no account and no server. Works offline
 - **CalDAV**: Nextcloud, Radicale, Baïkal, Fastmail, iCloud, mailbox.org, Posteo, Synology and more. Incremental sync (RFC 6578), conflict-safe writes, creating calendars and task lists
+- **Offline**: calendars can be read without a connection, and new events and tasks can be added. They wait on the device,
+  with a dashed edge, and are sent once the server can be reached ([details](#connecting-to-caldav-servers))
 - Use several CalDAV accounts side by side. **Move my data…** copies or moves calendars between places and checks every item before anything is deleted
 - **Backup** (*Settings → Backup*): one file with every calendar and task list kept on the device, all their events and
   tasks, your subscribed and holiday calendars and your settings. Restore it on the same device or another one, also
@@ -544,6 +546,13 @@ plain `http://` either way, so use HTTPS for anything that leaves your LAN.
 Over plain `http://` the app sends its first request to a server without the password. A server that lets anybody read
 its calendars over `http://` is therefore read without signing in, and calendars or events it shows only to signed-in
 users do not appear; connect to such a server over `https://`.
+
+**Without a connection.** Events and tasks you add while the server can't be reached (no internet, or away from the
+network of a server at home) are kept on the device, shown with a dashed edge, and sent with the next sync while the app
+is open. If an answer got lost on the way, the item is not created twice. One the server refuses stays on the device and
+the account says why. Until they are sent you can still change, move or delete them. Changes to events and tasks the
+server already has still need a connection, since they could overwrite a newer version there. Removing an account also
+removes what it has not sent yet; the app tells you how many items that is.
 
 The DAV proxy strips the server's `WWW-Authenticate` so the browser does not pop up its own login dialog, and hands the
 challenge to the app in an `X-Dav-WWW-Authenticate` header instead (relayed answers only, up to 16 KiB), so the app can

@@ -1,9 +1,9 @@
-import { Check, Flag, Repeat, Trash2, CalendarClock, ListTree } from 'lucide-react';
+import { Check, CloudUpload, Flag, Repeat, Trash2, CalendarClock, ListTree } from 'lucide-react';
 import { isSameDay } from '@/lib/date';
 import { DEFAULT_TASK_COLOR, calendarColor, readableText } from '@/lib/color';
 import { deleteTask, openEditTask, toggleTask } from '@/lib/actions';
 import type { Task } from '@/lib/ical/types';
-import { canDeleteItems, type Calendar } from '@/store/data';
+import { canDeleteItems, useData, type Calendar } from '@/store/data';
 import { useFormat } from '@/hooks/useFormat';
 import { useT } from '@/i18n';
 
@@ -57,6 +57,7 @@ export function TaskItem({
   const now = new Date();
   const overdue = !task.completed && task.due && (task.dueAllDay ? task.due < new Date(now.getFullYear(), now.getMonth(), now.getDate()) : task.due < now);
   const pColor = priorityColor(task.priority);
+  const unsent = useData((s) => task.objectUrl in s.unsent);
 
   let dueLabel: string | undefined;
   if (task.due) {
@@ -84,7 +85,7 @@ export function TaskItem({
       </div>
       <div className="min-w-0 flex-1">
         <div className={`break-words ${task.completed ? 'text-text-hint line-through' : ''}`}>{task.title || t('grid.noTitle')}</div>
-        {(dueLabel || showList || task.isRecurring || subtaskCount > 0 || task.description || task.percent > 0) && (
+        {(unsent || dueLabel || showList || task.isRecurring || subtaskCount > 0 || task.description || task.percent > 0) && (
           <div className="text-text-weak mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[0.75rem]">
             {dueLabel && (
               <span className={`flex items-center gap-1 ${overdue ? 'text-danger font-medium' : ''}`}>
@@ -92,6 +93,7 @@ export function TaskItem({
                 {dueLabel}
               </span>
             )}
+            {unsent && <CloudUpload size={13} role="img" aria-label={t('event.unsent')} />}
             {task.isRecurring && <Repeat size={12} aria-label={t('tasks.recurring')} />}
             {subtaskCount > 0 && (
               <span className="flex items-center gap-1">
@@ -110,7 +112,7 @@ export function TaskItem({
         )}
       </div>
       {pColor && !task.completed && <Flag size={14} className="mt-1 shrink-0" style={{ color: pColor }} fill={pColor} aria-label={t('tasks.priority')} />}
-      {(!calendar || canDeleteItems(calendar)) && (
+      {(!calendar || canDeleteItems(calendar) || unsent) && (
         <button
           type="button"
           aria-label={t('event.delete')}

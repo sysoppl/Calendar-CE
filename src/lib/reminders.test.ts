@@ -296,7 +296,7 @@ describe('how a notification names the time', () => {
   });
 
   it('puts the place on a second line', () => {
-    const r: Reminder = { id: 1, key: 'k|15', calendarId: 'c', at: at(15, 17, 45), title: 'Podlać kwiaty', start: at(15, 18), end: at(15, 18, 30), allDay: false, location: 'Balkon' };
+    const r: Reminder = { id: 1, key: 'k|15', calendarId: 'c', objectUrl: 'k', at: at(15, 17, 45), title: 'Podlać kwiaty', start: at(15, 18), end: at(15, 18, 30), allDay: false, location: 'Balkon' };
     expect(reminderText(r, now, pl)).toBe('Dzisiaj o godzinie 18:00\nBalkon');
     expect(reminderText({ ...r, location: undefined }, now, pl)).toBe('Dzisiaj o godzinie 18:00');
   });

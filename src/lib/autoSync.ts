@@ -17,7 +17,7 @@
 import { App as CapApp } from '@capacitor/app';
 import { isBackendError, type BackendErrorCode } from '@/lib/backend/types';
 import { isNative } from '@/lib/platform';
-import { useData, type Account } from '@/store/data';
+import { retryUnsent, useData, type Account } from '@/store/data';
 import { useSyncStatus, watchConnectivity } from '@/store/syncStatus';
 
 /** A CalDAV account is asked this often while the app is on screen. */
@@ -216,6 +216,7 @@ export function startAutoSync(): () => void {
 export async function refreshNow(): Promise<void> {
   const now = Date.now();
   const jobs: Promise<void>[] = [];
+  retryUnsent();
   for (const a of remoteAccounts()) {
     const t = track(accounts, a.id);
     t.failures = 0;

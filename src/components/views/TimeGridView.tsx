@@ -12,6 +12,7 @@ import { layoutSpans, layoutTimed } from '@/lib/layout';
 import { moveOccurrence, openEditTask, toggleTask } from '@/lib/actions';
 import { taskItemKey, tasksInRange } from '@/lib/ical/tasks';
 import type { Occurrence, Task } from '@/lib/ical/types';
+import { useData } from '@/store/data';
 import { useSettings } from '@/store/settings';
 import { useUi } from '@/store/ui';
 import { useT } from '@/i18n';
@@ -132,6 +133,7 @@ function NowLine({ top }: { top: number }) {
  */
 export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { before: Date[]; after: Date[] } | null }) {
   const t = useT();
+  const unsent = useData((s) => s.unsent);
   const fmt = useFormat();
   const now = useNow();
   const settings = useSettings();
@@ -541,7 +543,7 @@ export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { b
                   const task = b.item.task;
                   return (
                     <div key={taskItemKey(task)} data-task className="absolute cursor-pointer" style={style} onClick={() => openEditTask(task)}>
-                      <TaskChip title={task.title || t('grid.noTitle')} color={calendars.get(task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={task.completed} onToggle={() => void toggleTask(task)} dense={phone} />
+                      <TaskChip title={task.title || t('grid.noTitle')} color={calendars.get(task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={task.completed} unsent={task.objectUrl in unsent} onToggle={() => void toggleTask(task)} dense={phone} />
                     </div>
                   );
                 }
@@ -567,6 +569,7 @@ export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { b
                       continuesBefore={b.continuesBefore}
                       continuesAfter={b.continuesAfter}
                       cancelled={occ.status === 'CANCELLED'}
+                      unsent={occ.objectUrl in unsent}
                       reply={occ.selfStatus}
                     />
                   </button>
@@ -625,7 +628,7 @@ export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { b
                   .map((b) => (
                     <div key={b.item.kind === 'task' ? taskItemKey(b.item.task) : b.item.occ.key} className="absolute" style={allDayBox(b, p.days.length)}>
                       {b.item.kind === 'task' ? (
-                        <TaskChip title={b.item.task.title || t('grid.noTitle')} color={calendars.get(b.item.task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={b.item.task.completed} onToggle={() => {}} dense={phone} />
+                        <TaskChip title={b.item.task.title || t('grid.noTitle')} color={calendars.get(b.item.task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={b.item.task.completed} unsent={b.item.task.objectUrl in unsent} onToggle={() => {}} dense={phone} />
                       ) : (
                         <BarChip
                           dense={phone}
@@ -636,6 +639,7 @@ export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { b
                           continuesBefore={b.continuesBefore}
                           continuesAfter={b.continuesAfter}
                           cancelled={b.item.occ.status === 'CANCELLED'}
+                          unsent={b.item.occ.objectUrl in unsent}
                           reply={b.item.occ.selfStatus}
                         />
                       )}
@@ -689,7 +693,7 @@ export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { b
                         const task = box.item.task;
                         return (
                           <div key={taskItemKey(task)} data-task className="absolute z-[1] cursor-pointer" style={{ ...style, height: Math.min(height, 22) }} onClick={() => openEditTask(task)}>
-                            <TaskChip title={task.title || t('grid.noTitle')} color={calendars.get(task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={task.completed} onToggle={() => void toggleTask(task)} dense={phone} />
+                            <TaskChip title={task.title || t('grid.noTitle')} color={calendars.get(task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={task.completed} unsent={task.objectUrl in unsent} onToggle={() => void toggleTask(task)} dense={phone} />
                           </div>
                         );
                       }
@@ -702,7 +706,7 @@ export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { b
                           data-occ={occ.key}
                           role="button"
                           tabIndex={0}
-                          aria-label={`${shownTitle(occ, t)}, ${fmt.timeRange(occ.start, occ.end)}`}
+                          aria-label={`${shownTitle(occ, t)}, ${fmt.timeRange(occ.start, occ.end)}${occ.objectUrl in unsent ? `, ${t('event.unsent')}` : ''}`}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               const r = e.currentTarget.getBoundingClientRect();
@@ -722,6 +726,7 @@ export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { b
                             past={settings.dimPastEvents && occ.end < now}
                             tentative={occ.status === 'TENTATIVE'}
                             cancelled={occ.status === 'CANCELLED'}
+                            unsent={occ.objectUrl in unsent}
                             reply={occ.selfStatus}
                             recurring={occ.isRecurring}
                             selected={popover?.occurrence.key === occ.key}
@@ -803,7 +808,7 @@ export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { b
                             const task = box.item.task;
                             return (
                               <div key={taskItemKey(task)} className="absolute z-[1]" style={{ ...style, height: Math.min(style.height, 22) }}>
-                                <TaskChip title={task.title || t('grid.noTitle')} color={calendars.get(task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={task.completed} onToggle={() => {}} dense={phone} />
+                                <TaskChip title={task.title || t('grid.noTitle')} color={calendars.get(task.calendarId)?.color ?? DEFAULT_TASK_COLOR} completed={task.completed} unsent={task.objectUrl in unsent} onToggle={() => {}} dense={phone} />
                               </div>
                             );
                           }
@@ -820,6 +825,7 @@ export function TimeGridView({ days, peers = null }: { days: Date[]; peers?: { b
                                 past={settings.dimPastEvents && occ.end < now}
                                 tentative={occ.status === 'TENTATIVE'}
                                 cancelled={occ.status === 'CANCELLED'}
+                                unsent={occ.objectUrl in unsent}
                                 reply={occ.selfStatus}
                                 recurring={occ.isRecurring}
                                 phone={phone}

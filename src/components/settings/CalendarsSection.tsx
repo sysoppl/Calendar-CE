@@ -3,7 +3,8 @@ import { RefreshCw, Trash2, Plus, Pencil, Server, MonitorSmartphone, Lock, Alert
 import { useUi, errorMessage } from '@/store/ui';
 import { useSettings } from '@/store/settings';
 import { useSyncStatus } from '@/store/syncStatus';
-import { calendarsFor, isGeneratedCalendar, passwordInMemoryOnly, useData, type Account } from '@/store/data';
+import { calendarsFor, isGeneratedCalendar, passwordInMemoryOnly, retryUnsent, unsentCount, useData, type Account } from '@/store/data';
+import { ofAccount } from '@/lib/unsent';
 import { useT } from '@/i18n';
 import { useIsMobile } from '@/hooks/useMediaQuery';
 import { normalizeItemColor } from '@/lib/color';
@@ -35,12 +36,13 @@ function AccountStatus({ account }: { account: Account }) {
           size="sm"
           icon={<RefreshCw size={14} className={syncing ? 'animate-spin motion-reduce:animate-none' : ''} />}
           disabled={syncing}
-          onClick={() =>
+          onClick={() => {
+            retryUnsent();
             void useData
               .getState()
               .syncAccount(account.id)
-              .catch((err) => useUi.getState().toast(t('status.refreshFailed', { error: errorMessage(err) }), 'error'))
-          }
+              .catch((err) => useUi.getState().toast(t('status.refreshFailed', { error: errorMessage(err) }), 'error'));
+          }}
         >
           {t('status.retry')}
         </Button>
@@ -62,10 +64,12 @@ export function AccountCard({ account }: { account: Account }) {
   const title = isLocal ? t('settings.local') : account.name;
   const detail = isLocal ? t('settings.localHint') : `${account.username} · ${account.homeUrl ? new URL(account.homeUrl).host : account.serverUrl}`;
 
+  const waiting = useData((s) => unsentCount(s.unsent, ofAccount(account.id)));
+
   const remove = async () => {
     const ok = await ui.confirm({
       title: t('confirm.removeAccountTitle'),
-      message: t('confirm.removeAccount', { name: account.name }),
+      message: [t('confirm.removeAccount', { name: account.name }), ...(waiting ? [t('unsent.lost', { n: waiting })] : [])].join(' '),
       confirmLabel: t('confirm.remove'),
       danger: true,
     });
@@ -92,6 +96,7 @@ export function AccountCard({ account }: { account: Account }) {
           {/* Two lines rather than an address cut short. */}
           <div className="text-text-weak line-clamp-2 text-xs break-words">{detail}</div>
           {!isLocal && <AccountStatus account={account} />}
+          {waiting > 0 && <div className="text-text-weak text-xs">{t('unsent.count', { n: waiting })}</div>}
         </div>
         {!isLocal && (
           <IconButton label={t('settings.removeAccount')} onClick={() => void remove()}>

@@ -6,7 +6,7 @@ export const syncPl: Record<keyof typeof syncEn, string> = {
   'status.synced.server': 'Zsynchronizowano z: {name}',
   'status.synced.servers': 'Zsynchronizowano z serwerami',
   'status.synced': 'Zsynchronizowano',
-  'status.offline': 'Offline - nie można zapisać zmian',
+  'status.offline': 'Offline - nowe wydarzenia wyślą się później',
   'status.password': 'Wpisz ponownie hasło do: {name}',
   'status.unreachable': 'Brak połączenia z serwerem',
   'status.error': 'Nie udało się zsynchronizować: {name}',
@@ -14,6 +14,15 @@ export const syncPl: Record<keyof typeof syncEn, string> = {
   'status.syncing': 'Synchronizowanie…',
   'status.firstSync': 'Pobieranie kalendarzy…',
   'status.refreshFailed': 'Nie udało się odświeżyć: {error}',
+
+  // New items that wait on this device until their server can be reached (lib/unsent.ts)
+  'toast.savedUnsent': 'Zapisano na tym urządzeniu. Zostanie wysłane, gdy serwer będzie dostępny.',
+  'event.unsent': 'Jeszcze nie na serwerze. Zostanie wysłane, gdy serwer będzie dostępny.',
+  'unsent.count': 'Czeka na wysłanie: {n}',
+  'unsent.lost': 'Niewysłane jeszcze wydarzenia i zadania przepadną: {n}.',
+  'unsent.refused': '{name}: nie udało się wysłać nowego wydarzenia lub zadania: {error}',
+  'unsent.calendarGone': '{name}: tego kalendarza nie ma już na serwerze. Przenieś niewysłane wydarzenia i zadania do innego kalendarza albo je usuń.',
+  'unsent.waiting': 'W „{name}” są nowe wydarzenia lub zadania, które nie zostały jeszcze wysłane. Spróbuj ponownie, gdy zostaną wysłane.',
 
   'save.saved': 'Zapisano',
   'save.localFailed': 'Nie udało się zapisać na tym urządzeniu: pamięć jest pełna lub zablokowana.',

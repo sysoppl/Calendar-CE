@@ -20,7 +20,7 @@ function codeFor(status: number): BackendErrorCode {
 
 /** Turns the DAV layer's errors into what the store understands; anything else passes through. */
 export function toBackendError(err: unknown): unknown {
-  if (err instanceof DavNetworkError) return new BackendError('network', err.message, { cause: err });
+  if (err instanceof DavNetworkError) return new BackendError('network', err.message, { unreachable: err.unreachable, cause: err });
   // Not a wrong password: asking for it again would not help, and the automatic sync stops (as for 403).
   if (err instanceof DavAuthRefused) return new BackendError('forbidden', err.message, { status: err.status, cause: err });
   if (!(err instanceof DavHttpError)) return err;
@@ -100,6 +100,10 @@ export class CalDavBackend implements CalendarBackend {
     if (!account.homeUrl) throw new BackendError('other', t('data.noHome'));
     this.client = clientFor(account);
     this.home = account.homeUrl;
+  }
+
+  keepsUnsent(): boolean {
+    return true;
   }
 
   listCalendars(): Promise<RemoteCalendar[]> {

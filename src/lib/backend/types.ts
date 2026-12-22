@@ -80,13 +80,16 @@ export class BackendError extends Error {
    * in the account (CalDAV `no-uid-conflict`). A move then has to delete first.
    */
   uidConflict?: boolean;
+  /** With 'network': the server could not be reached or did not answer, so trying later makes sense. */
+  unreachable?: boolean;
 
-  constructor(code: BackendErrorCode, message?: string, options: { status?: number; uidConflict?: boolean; cause?: unknown } = {}) {
+  constructor(code: BackendErrorCode, message?: string, options: { status?: number; uidConflict?: boolean; unreachable?: boolean; cause?: unknown } = {}) {
     super(message ?? code, options.cause === undefined ? undefined : { cause: options.cause });
     this.name = 'BackendError';
     this.code = code;
     this.status = options.status;
     if (options.uidConflict) this.uidConflict = true;
+    if (options.unreachable) this.unreachable = true;
   }
 }
 
@@ -97,6 +100,13 @@ export function isBackendError(err: unknown, ...codes: BackendErrorCode[]): err 
 export interface CalendarBackend {
   /** False for calendars that exist only in the store (the local account): there is nothing to sync. */
   readonly remote: boolean;
+  /**
+   * Whether a new object of `cal` that could not be sent because the server
+   * is out of reach waits on the device and is sent later (`UnsentItem`,
+   * src/lib/unsent.ts). Absent: never; such a write fails, as every other
+   * write does.
+   */
+  keepsUnsent?(cal: Calendar): boolean;
 
   listCalendars(): Promise<RemoteCalendar[]>;
   /** Resolves to the new calendar's `remoteId`. */

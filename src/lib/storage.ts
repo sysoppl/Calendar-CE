@@ -1,6 +1,6 @@
 // Persistent storage for calendar object data (IndexedDB). Raw ICS can easily
 // reach megabytes, which is why it does not live in localStorage.
-import { createStore, del, delMany, get, keys, set } from 'idb-keyval';
+import { createStore, del, delMany, get, keys, set, update } from 'idb-keyval';
 import type { RawObject } from './ical/parse';
 import { tabIsCurrent } from './tabs';
 
@@ -31,6 +31,39 @@ export async function saveObjects(calendarId: string, objects: RawObject[]): Pro
   // took away with an account; it is about to load the device's data again.
   if (!store || !tabIsCurrent()) return;
   await set(calendarId, objects, store);
+}
+
+/** A list kept beside the calendars' objects, or `null` when it could not be read or is not one. */
+export async function loadList(key: string): Promise<unknown[] | null> {
+  if (!store) return [];
+  try {
+    const list = (await get<unknown>(key, store)) ?? [];
+    return Array.isArray(list) ? list : null;
+  } catch (err) {
+    console.warn('IndexedDB read failed', err);
+    return null;
+  }
+}
+
+/**
+ * Changes such a list in one transaction, so that two tabs never write over
+ * each other's change; resolves to the list as stored. For what has no other
+ * copy: it rejects whenever the change is not on disk, also where there is
+ * no IndexedDB, in a tab whose accounts are out of date, and over a stored
+ * value that is no list.
+ */
+export async function editList<T>(key: string, edit: (list: unknown[]) => T[]): Promise<T[]> {
+  if (!store || !tabIsCurrent()) throw new Error('Nothing can be stored');
+  let stored: T[] = [];
+  await update<unknown>(
+    key,
+    (list) => {
+      if (list !== undefined && !Array.isArray(list)) throw new Error('Not a list');
+      return (stored = edit(list ?? []));
+    },
+    store,
+  );
+  return stored;
 }
 
 /** Never rejects: by the time this runs, the thing it cleans up after is done. */

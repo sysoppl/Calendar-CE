@@ -13,6 +13,8 @@ export interface ChipState {
   past?: boolean;
   tentative?: boolean;
   cancelled?: boolean;
+  /** New and still waiting on this device to be sent to its server. */
+  unsent?: boolean;
   /** The user's reply when the event is an invitation. */
   reply?: PartStat;
 }
@@ -24,7 +26,8 @@ const tint = (c: string, percent: number) => `color-mix(in srgb, ${c} ${percent}
 /**
  * Visual style of an event block for the chosen event style. Invitations show
  * their state: hollow until answered, striped
- * for "maybe", struck through when declined. `color` goes through the same
+ * for "maybe", struck through when declined. A new one not on its server yet
+ * has a dashed edge. `color` goes through the same
  * check as everywhere else a colour reaches CSS (`calendarColor`), so a chip
  * shows the named and translucent colours a dot of the same event shows.
  *
@@ -78,5 +81,6 @@ export function chipColors(color: string, eventStyle: EventStyle, state: ChipSta
       boxShadow: `inset 3px 0 0 ${c}`,
     };
   }
+  if (state.unsent) Object.assign(style, { ...(hollow ? { boxShadow: undefined } : {}), outline: `1.5px dashed ${hollow ? c : eventStyle === 'filled' && !faded ? readableTextOn(own) : 'var(--text-weak)'}`, outlineOffset: '-2px' });
   return { style, textClass: state.cancelled || declined ? 'line-through' : '', subClass };
 }

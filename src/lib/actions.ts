@@ -39,7 +39,10 @@ async function applyWithUndo(ops: WriteOp[], message: string) {
   const before = snapshot(ops.filter((o) => o.type !== 'create').map((o) => (o as { url: string }).url));
   const touched = await useData.getState().applyOps(ops);
   const created = touched.filter((_, i) => ops[i].type === 'create');
-  toast(message, 'success', {
+  // New items (or changes of such) that wait here for their server: saved, but not where the user may expect them yet.
+  const { unsent } = useData.getState();
+  const waits = touched.some((url) => unsent[url] && !unsent[url].gone);
+  toast(waits ? t('toast.savedUnsent') : message, waits ? 'info' : 'success', {
     label: t('toast.undo'),
     run: () => {
       void (async () => {
