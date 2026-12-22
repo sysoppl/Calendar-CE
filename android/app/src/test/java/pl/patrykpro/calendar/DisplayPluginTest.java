@@ -69,6 +69,13 @@ public class DisplayPluginTest {
     }
 
     @Test
+    public void putsDarkNavigationButtonsOnTheLightFramesOnly() {
+        // Daylight and Linen, then Graphite and Night (src/theme/themes.ts).
+        for (String light : new String[] {"#f5f5f3", "#f4f1ec", "#ffffff"}) assertTrue(light, DisplayPlugin.isLight(DisplayPlugin.opaqueColor(light)));
+        for (String dark : new String[] {"#121417", "#000000"}) assertFalse(dark, DisplayPlugin.isLight(DisplayPlugin.opaqueColor(dark)));
+    }
+
+    @Test
     public void paintsNothingButAColourWrittenAsTheWebAppWritesIt() {
         for (String odd : new String[] {null, "", "#", "#fff", "121417", "#1214170", "#12141780", "#12141g", " #121417", "#12 417",
             "black", "rgb(0,0,0)", "#\u0661\u0662\u0661\u0664\u0661\u0667"}) {

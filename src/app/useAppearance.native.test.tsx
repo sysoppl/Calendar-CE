@@ -12,19 +12,27 @@ import { useAppearance } from './useAppearance';
 const native = vi.hoisted(() => ({
   scale: 1,
   styles: [] as string[],
+  /** What Capacitor's SystemBars was told, which it sets again on every rotation. */
+  kept: [] as string[],
   colors: [] as string[],
   /** What the page told the app to paint behind it. */
   backgrounds: [] as string[],
   /** What `(prefers-color-scheme: dark)` answers. */
   dark: false,
+  /** Who listens for a change of it. */
+  media: new Set<() => void>(),
   resume: [] as (() => void)[],
 }));
 
-vi.mock('@/lib/platform', async (original) => ({ ...(await original<typeof import('@/lib/platform')>()), isNative: true }));
+vi.mock('@/lib/platform', async (original) => ({ ...(await original<typeof import('@/lib/platform')>()), isNative: true, isAndroid: true }));
 vi.mock('@/lib/display', async (original) => ({
   ...(await original<typeof import('@/lib/display')>()),
   systemFontScale: () => Promise.resolve(native.scale),
   tellBackground: (color: string) => void native.backgrounds.push(color),
+}));
+vi.mock('@capacitor/core', async (original) => ({
+  ...(await original<typeof import('@capacitor/core')>()),
+  SystemBars: { setStyle: async ({ style, bar }: { style: string; bar?: string }) => void native.kept.push(`${bar} ${style}`) },
 }));
 vi.mock('@capacitor/status-bar', () => ({
   Style: { Dark: 'DARK', Light: 'LIGHT', Default: 'DEFAULT' },
@@ -47,13 +55,21 @@ let root: Root | null = null;
 beforeAll(() => {
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
-    value: (query: string) => ({ matches: query.includes('dark') && native.dark, media: query, addEventListener() {}, removeEventListener() {} }),
+    value: (query: string) => ({
+      get matches() {
+        return query.includes('dark') && native.dark;
+      },
+      media: query,
+      addEventListener: (_: string, listener: () => void) => void native.media.add(listener),
+      removeEventListener: (_: string, listener: () => void) => void native.media.delete(listener),
+    }),
   });
 });
 
 beforeEach(() => {
   native.scale = 1;
   native.styles = [];
+  native.kept = [];
   native.colors = [];
   native.backgrounds = [];
   native.dark = false;
@@ -78,6 +94,12 @@ async function mount() {
   root = createRoot(document.getElementById('root')!);
   root.render(h(Probe));
   await vi.waitFor(() => expect(document.getElementById('probe')).not.toBeNull());
+}
+
+/** The system turns dark or light while the app is open. */
+function systemTurns(dark: boolean) {
+  native.dark = dark;
+  for (const listener of [...native.media]) listener();
 }
 
 const fontScale = () => document.documentElement.style.getPropertyValue('--font-scale');
@@ -137,6 +159,35 @@ describe('useAppearance in the app', () => {
     native.backgrounds = [];
     await mount();
     await vi.waitFor(() => expect(native.backgrounds).toEqual(['#f4f1ec']));
+  });
+
+  it('follows the system while the app is open, and stays put with a fixed theme', async () => {
+    const shown = () => document.documentElement.dataset.theme;
+    useSettings.setState({ themeMode: 'system', lightTheme: 'daylight', darkTheme: 'graphite' });
+    await mount();
+    await vi.waitFor(() => expect(shown()).toBe('daylight'));
+
+    systemTurns(true);
+    await vi.waitFor(() => expect(shown()).toBe('graphite'));
+    expect(native.styles.at(-1)).toBe('DARK');
+    expect(native.kept.at(-1)).toBe('StatusBar DARK');
+    expect(native.colors.at(-1)).toBe('#121417');
+    expect(native.backgrounds.at(-1)).toBe('#121417');
+
+    systemTurns(false);
+    await vi.waitFor(() => expect(shown()).toBe('daylight'));
+    expect(native.styles.at(-1)).toBe('LIGHT');
+    expect(native.kept.at(-1)).toBe('StatusBar LIGHT');
+    expect(native.backgrounds.at(-1)).toBe('#f5f5f3');
+
+    // The option chosen on a system that is dark already.
+    useSettings.setState({ themeMode: 'fixed', theme: 'daylight' });
+    systemTurns(true);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(shown()).toBe('daylight');
+    expect(native.styles.at(-1)).toBe('LIGHT');
+    useSettings.setState({ themeMode: 'system' });
+    await vi.waitFor(() => expect(shown()).toBe('graphite'));
   });
 
   it("reads the system's font size again when the app comes back to the front", async () => {
